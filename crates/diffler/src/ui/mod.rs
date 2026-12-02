@@ -114,19 +114,6 @@ fn screen_area(frame: &mut Frame<'_>, app: &App) -> Rect {
 fn tab_row(app: &App, strip: &crate::app::tabs::TabStrip, width: u16) -> Line<'static> {
     let theme = &app.theme;
     let bg = theme.panel;
-    let mut spans: Vec<Span<'static>> = Vec::new();
-    for (index, name) in strip.names.iter().enumerate() {
-        let style = if index == strip.active {
-            theme.chip.add_modifier(Modifier::BOLD)
-        } else {
-            Style::new().fg(theme.dim).bg(bg)
-        };
-        spans.push(Span::styled(
-            crate::app::tabs::TabStrip::label(index, name),
-            style,
-        ));
-        spans.push(Span::styled(" ".to_owned(), Style::new().bg(bg)));
-    }
     let tail: Vec<Span<'static>> = app
         .tabs_keymap()
         .chord_for(crate::keymap::Action::AddProject)
@@ -140,6 +127,19 @@ fn tab_row(app: &App, strip: &crate::app::tabs::TabStrip, width: u16) -> Line<'s
             ]
         })
         .unwrap_or_default();
+    let tail_width = u16::try_from(tail.iter().map(Span::width).sum::<usize>()).unwrap_or(0);
+    let row = strip.row(width, tail_width);
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    for (index, label) in row.labels.into_iter().enumerate() {
+        let style = if index == strip.active {
+            theme.chip.add_modifier(Modifier::BOLD)
+        } else {
+            Style::new().fg(theme.dim).bg(bg)
+        };
+        spans.push(Span::styled(label, style));
+        spans.push(Span::styled(" ".to_owned(), Style::new().bg(bg)));
+    }
+    let tail = if row.hint { tail } else { Vec::new() };
     let used: usize = spans.iter().chain(&tail).map(Span::width).sum();
     spans.push(Span::styled(
         " ".repeat(usize::from(width).saturating_sub(used)),

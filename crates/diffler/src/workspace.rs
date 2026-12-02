@@ -912,6 +912,7 @@ mod tests {
         let (mut workspace, _rx) = workspace(&first);
         workspace.open(&second.root).expect("second project");
         workspace.sync_strip();
+        workspace.active_mut().frame_width = 200;
         let label = TabStrip::label(0, &workspace.active().project_name()).len();
         let click = crossterm::event::MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),

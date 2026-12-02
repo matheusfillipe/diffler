@@ -19,26 +19,96 @@ pub struct TabStrip {
 /// The words after the add-project key at the tab row's right edge.
 pub const ADD_HINT: &str = " add project ";
 
+/// We shorten a tab's name to at least this many columns, then show only its number.
+const MIN_NAME: usize = 6;
+
+/// What the tab row draws in its width.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabRow {
+    pub labels: Vec<String>,
+    /// Whether the add hint fits after the labels.
+    pub hint: bool,
+}
+
 impl TabStrip {
-    pub fn label(index: usize, name: &str) -> String {
-        format!(" {} {name} ", index + 1)
+    pub(crate) fn label(index: usize, name: &str) -> String {
+        if name.is_empty() {
+            format!(" {} ", index + 1)
+        } else {
+            format!(" {} {name} ", index + 1)
+        }
+    }
+
+    /// The row drawn in `width` columns, keeping `reserve` columns free for
+    /// the add hint when it can. Names shorten together first; when even short
+    /// names overflow, the other tabs drop to their numbers, and last the
+    /// active one does too.
+    pub fn row(&self, width: u16, reserve: u16) -> TabRow {
+        let labels = self.labels(width, reserve);
+        let used: usize = labels.iter().map(|label| label.width() + 1).sum();
+        TabRow {
+            labels,
+            hint: used + usize::from(reserve) <= usize::from(width),
+        }
+    }
+
+    fn labels(&self, width: u16, reserve: u16) -> Vec<String> {
+        let fits = |labels: &[String], room: usize| {
+            labels.iter().map(|label| label.width() + 1).sum::<usize>() <= room
+        };
+        let build = |name_of: &dyn Fn(usize, &str) -> String| -> Vec<String> {
+            self.names
+                .iter()
+                .enumerate()
+                .map(|(index, name)| Self::label(index, &name_of(index, name)))
+                .collect()
+        };
+        let longest = self
+            .names
+            .iter()
+            .map(|name| name.width())
+            .max()
+            .unwrap_or(0);
+        for room in [
+            usize::from(width.saturating_sub(reserve)),
+            usize::from(width),
+        ] {
+            for cap in (MIN_NAME..=longest.max(MIN_NAME)).rev() {
+                let labels = build(&|_, name| crate::text::elide(name, cap));
+                if fits(&labels, room) {
+                    return labels;
+                }
+            }
+            let numbers = build(&|_, _| String::new());
+            let spare = room.saturating_sub(numbers.iter().map(|l| l.width() + 1).sum());
+            if spare > MIN_NAME {
+                return build(&|index, name| {
+                    if index == self.active {
+                        crate::text::elide(name, spare - 1)
+                    } else {
+                        String::new()
+                    }
+                });
+            }
+        }
+        build(&|_, _| String::new())
     }
 
     /// The tab request for a click on column `col`. The add hint sits at the
     /// right edge, `add_width` columns long, and counts only while the labels
     /// leave it room.
     pub fn hit(&self, col: u16, width: u16, add_width: u16) -> Option<TabOp> {
+        let row = self.row(width, add_width);
         let mut start = 0u16;
-        for (index, name) in self.names.iter().enumerate() {
-            let label = u16::try_from(Self::label(index, name).width()).unwrap_or(u16::MAX);
+        for (index, label) in row.labels.iter().enumerate() {
+            let label = u16::try_from(label.width()).unwrap_or(u16::MAX);
             if col >= start && col < start.saturating_add(label) {
                 return Some(TabOp::Go(index));
             }
             // one blank column separates two labels
             start = start.saturating_add(label).saturating_add(1);
         }
-        let hint = width.saturating_sub(add_width);
-        (add_width > 0 && start <= hint && col >= hint).then_some(TabOp::Pick)
+        (add_width > 0 && row.hint && col >= width.saturating_sub(add_width)).then_some(TabOp::Pick)
     }
 }
 
@@ -302,16 +372,50 @@ mod tests {
     }
 
     #[test]
-    fn an_overflowing_tab_row_sends_no_click_to_the_hidden_hint() {
+    fn a_crowded_tab_row_shortens_names_then_falls_back_to_numbers() {
+        let strip = TabStrip {
+            names: (1..=6)
+                .map(|n| format!("backend-graceful-shutdown-{n}"))
+                .collect(),
+            active: 5,
+        };
+        let row = |width| strip.labels(width, 18).concat();
+        assert_eq!(
+            strip.labels(400, 18)[0],
+            " 1 backend-graceful-shutdown-1 ",
+            "a wide row keeps every name"
+        );
+        let shortened = strip.labels(120, 18);
+        assert!(
+            shortened.iter().all(|label| label.contains('…')),
+            "{shortened:?}"
+        );
+        let numbers = strip.labels(60, 18);
+        assert_eq!(numbers[0], " 1 ", "{numbers:?}");
+        assert!(
+            numbers[5].starts_with(" 6 backend"),
+            "the active tab keeps its name"
+        );
+        assert_eq!(strip.labels(20, 18).concat(), " 1  2  3  4  5  6 ");
+        for width in [60u16, 120, 400] {
+            assert!(
+                row(width).width() + strip.names.len() <= usize::from(width),
+                "{width}: {}",
+                row(width)
+            );
+        }
+    }
+
+    #[test]
+    fn a_click_lands_on_the_shortened_label_drawn_there() {
         let strip = TabStrip {
             names: (0..8).map(|n| format!("project-{n}")).collect(),
             active: 0,
         };
-        assert_eq!(
-            strip.hit(75, 80, 18),
-            Some(TabOp::Go(5)),
-            "the label drawn there"
-        );
+        let labels = strip.labels(80, 18);
+        let start_of_last: usize = labels[..7].iter().map(|label| label.width() + 1).sum();
+        let col = u16::try_from(start_of_last + 1).expect("fits");
+        assert_eq!(strip.hit(col, 80, 18), Some(TabOp::Go(7)));
     }
 
     #[test]
