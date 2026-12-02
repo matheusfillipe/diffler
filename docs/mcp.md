@@ -4,6 +4,14 @@ While the TUI is running, diffler serves an MCP server at `127.0.0.1:{port}/mcp`
 (the live port is published to `.diffler/mcp.json`). An agent connects through it
 to read your review and respond. The tools work while diffler is open.
 
+## Live comments (optional)
+
+Claude Code can receive your comments the moment you write them, through its channels research preview. Start Claude with `--dangerously-load-development-channels plugin:diffler@diffler` when you use the plugin, or `server:diffler` when you added the MCP server yourself. Claude shows a warning screen for that flag on every start.
+
+Only the comments and replies you type in the TUI reach the session this way. The agent's own comments, comments it drafts for you, and comments fetched from a forge stay out. Once the agent answers the first one, your status bar shows `agent · live`.
+
+Without the flag, nothing changes: the agent reads your comments when you run `/df`, or waits for them with `wait_for_feedback`.
+
 ## Projects
 
 You can open several repositories as tabs in one diffler, and the agent reaches all of them through the same connection. Comments, feedback and the review list cover every open project, and each item names its `project` once more than one is open. A reply, a resolve, an edit or a delete goes to the project holding that comment. `get_diff`, `add_comment`, `mark_viewed` and `publish_walkthrough` take an optional `project`: the folder name `review_status` lists, or the project's path when two open projects share a name. Without it they act on the tab you are looking at.
