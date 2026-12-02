@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796218173924,
+  "lastUpdate": 1796219390798,
   "repoUrl": "https://github.com/matheusfillipe/diffler",
   "entries": {
     "Benchmark": [
@@ -23135,6 +23135,102 @@ window.BENCHMARK_DATA = {
             "name": "scope_index/20000",
             "value": 73230913,
             "range": "± 913220",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e7b1bc6f59baaccd2273457bb947c5496e5eefa1",
+          "message": "chore(deps): bump cachix/install-nix-action from 31 to 32 (#67)\n\nBumps [cachix/install-nix-action](https://github.com/cachix/install-nix-action) from 31 to 32.\n- [Release notes](https://github.com/cachix/install-nix-action/releases)\n- [Changelog](https://github.com/cachix/install-nix-action/blob/master/RELEASE.md)\n- [Commits](https://github.com/cachix/install-nix-action/compare/v31...v32)\n\n---\nupdated-dependencies:\n- dependency-name: cachix/install-nix-action\n  dependency-version: '32'\n  dependency-type: direct:production\n  update-type: version-update:semver-major\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-02T14:46:40+01:00",
+          "tree_id": "fb4b98cd0f8b502a17384b565f9e81a6d89a0da9",
+          "url": "https://github.com/matheusfillipe/diffler/commit/e7b1bc6f59baaccd2273457bb947c5496e5eefa1"
+        },
+        "date": 1796219390194,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "syndiff_emphasis/1000",
+            "value": 4857904,
+            "range": "± 64810",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/1000",
+            "value": 14535,
+            "range": "± 283",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/1000",
+            "value": 3475238,
+            "range": "± 93242",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/1000",
+            "value": 2791524,
+            "range": "± 198606",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "syndiff_emphasis/5000",
+            "value": 29629034,
+            "range": "± 813451",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/5000",
+            "value": 69459,
+            "range": "± 470",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/5000",
+            "value": 17534449,
+            "range": "± 248905",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/5000",
+            "value": 13435593,
+            "range": "± 211062",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "syndiff_emphasis/20000",
+            "value": 123393587,
+            "range": "± 8614341",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/20000",
+            "value": 281369,
+            "range": "± 5228",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/20000",
+            "value": 73299045,
+            "range": "± 4921213",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/20000",
+            "value": 54529430,
+            "range": "± 1817835",
             "unit": "ns/iter"
           }
         ]
