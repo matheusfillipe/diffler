@@ -3,7 +3,7 @@
 Tools: `review_status`, `get_diff`,
 `get_comments`, `list_reviews`, `reply_comment`, `propose_resolve`,
 `mark_viewed`, `add_comment`, `delete_comment`, `edit_comment`,
-`report_activity`, `wait_for_feedback`, `publish_walkthrough`,
+`report_activity`, `wait_for_feedback`, `channel_ack`, `publish_walkthrough`,
 `get_walkthrough`, `get_pr`, `open_project`, `focus`. `add_comment`
 writes a new comment on a line or an inclusive line range of the review the
 human is currently looking at, anchored exactly the way a human's own
@@ -55,8 +55,8 @@ memory only, shows whichever MCP session reported most recently, and takes
 only the status bar's leftover width, so the viewed count and a message
 always win.
 Comments are tagged with their source. Agent triggering is the
-`wait_for_feedback` long-poll (MCP can't initiate agent turns); the human's
-"send" key unblocks it. `propose_resolve` only marks a comment Replied, and
+`wait_for_feedback` long-poll, or a channel push where the client takes
+one (below); the human's "send" key unblocks the poll. `propose_resolve` only marks a comment Replied, and
 writes nothing into the thread: the prompt has agents reply then flag, so a
 note there would restate the answer. Its note lands only when the agent has
 not replied to that comment. Only the human resolves it, in the TUI.
@@ -81,3 +81,32 @@ registers itself under a per-user registry (`$XDG_STATE_HOME/diffler/instances`)
 so the `diffler-mcp` stdio proxy's own `list_instances`/`use_instance` tools
 can find and target a diffler running in a different repo than the agent's
 shell.
+
+## Channel push
+
+Claude Code reads a server notification `notifications/claude/channel` as a
+channel event that starts an agent turn, when the server declares the
+experimental `claude/channel` capability and Claude runs with channels
+enabled. Both the HTTP server and the stdio proxy declare it; the proxy
+forwards every notification diffler sends.
+
+- **What we push:** a new comment or reply the human writes in the
+  composer or the file view's input on a local thread (its root has no
+  `remote_id`), as a header (`reply on src/lib.rs:12 [project]`) and the
+  text, with `comment_id`, `kind` and `project` in `meta`.
+  `App::apply_comment` queues it in `App::pending_channel`; the workspace
+  drains every tab's queue after each event, tags each push with its tab's
+  project and sends it into a broadcast that `spawn_mcp` hands to every
+  session. Each session forwards it from `on_initialized` until rmcp drops
+  the session's handler.
+- **The ack:** the agent calls `channel_ack` once, the first time a push
+  reaches it, which sends `AppEvent::ChannelAcked`; once that session closes
+  it sends `AppEvent::ChannelClosed`. The workspace counts the open acked
+  sessions, and every tab's status bar shows `agent · live` while that count
+  is above zero and no other activity shows. The ack is our only sign that a
+  push arrived, since Claude Code drops a channel event silently while
+  channels are off.
+- **The proxy:** it replays `channel_ack` to a restarted diffler and, once
+  the agent has acked, retries a missing diffler indefinitely. It terminates
+  its diffler session (HTTP `DELETE`) whenever it drops a client, since every
+  push resets that session's idle timer.

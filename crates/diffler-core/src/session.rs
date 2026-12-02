@@ -95,6 +95,15 @@ impl Anchor {
         self.line.map(|line| (line, self.line_end.unwrap_or(line)))
     }
 
+    /// `path`, `path:line` or `path:start-end`.
+    pub fn location(&self) -> String {
+        match self.span() {
+            Some((line, end)) if line == end => format!("{}:{line}", self.file),
+            Some((line, end)) => format!("{}:{line}-{end}", self.file),
+            None => self.file.clone(),
+        }
+    }
+
     /// A range anchor is judged on its end line. A line-less anchor is
     /// outdated once its file leaves the diff.
     pub fn is_outdated(&self, model: &DiffModel) -> bool {

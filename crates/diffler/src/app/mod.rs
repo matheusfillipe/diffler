@@ -497,10 +497,20 @@ pub struct AgentActivity {
     pub file: Option<String>,
 }
 
+/// What the status bar's agent indicator shows: the latest report wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShownActivity<'a> {
+    Reported(&'a AgentActivity),
+    /// An agent session receives the human's comments as they write them.
+    Live,
+}
+
 /// The status bar's agent-activity indicator and its expiry.
 #[derive(Debug)]
 pub(crate) struct AgentActivityTracker {
     pub(crate) current: Option<AgentActivity>,
+    /// The workspace sets it while any agent session receives channel events.
+    pub(crate) live: bool,
     reported_at: u32,
     lasts: u32,
     ttl_ticks: u32,
@@ -510,6 +520,7 @@ impl AgentActivityTracker {
     fn new(ttl_ticks: u32) -> Self {
         Self {
             current: None,
+            live: false,
             reported_at: 0,
             lasts: 0,
             ttl_ticks,
@@ -523,6 +534,13 @@ impl AgentActivityTracker {
         });
         self.reported_at = now;
         self.lasts = lasts;
+    }
+
+    pub(crate) fn shown(&self) -> Option<ShownActivity<'_>> {
+        match &self.current {
+            Some(activity) => Some(ShownActivity::Reported(activity)),
+            None => self.live.then_some(ShownActivity::Live),
+        }
     }
 
     fn set(&mut self, focus: &str, file: Option<&str>, now: u32) {
@@ -913,6 +931,8 @@ pub struct App {
     pub feedback_tx: tokio::sync::watch::Sender<u64>,
     pub mcp_port: Option<u16>,
     pub(crate) agent_activity: AgentActivityTracker,
+    /// The human's new comments and replies, waiting for the workspace to push them to agents.
+    pub pending_channel: Vec<crate::mcp::ChannelComment>,
     keymaps: Keymaps,
     transients: Transients,
     pub transient: Option<OpenTransient>,
@@ -1177,6 +1197,7 @@ impl App {
             feedback_tx: tokio::sync::watch::Sender::new(0),
             mcp_port: None,
             agent_activity: AgentActivityTracker::new(agent_activity_ttl_ticks()),
+            pending_channel: Vec::new(),
             keymaps,
             transients,
             transient: None,
@@ -1426,6 +1447,7 @@ impl App {
                 self.show_agent_activity("waiting on you", None, lasts);
                 Flow::Continue
             }
+            AppEvent::ChannelAcked | AppEvent::ChannelClosed => Flow::Idle,
             AppEvent::GitDone { label, ok, output } => {
                 self.git_finished(&label, ok, &output);
                 Flow::Continue

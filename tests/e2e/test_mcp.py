@@ -1,10 +1,12 @@
 # MCP server through a real PTY plus a streamable-HTTP client (official
 # `mcp` python SDK): tool calls round-trip through the running TUI.
 import asyncio
+import http.client
 import json
 import re
 import socket
 import threading
+import urllib.request
 
 from mcp import ClientSession
 
@@ -137,3 +139,87 @@ def test_endpoint_file_publishes_the_bound_port(spawn, repo):
     endpoint = json.loads((repo / ".diffler" / "mcp.json").read_text())
     assert endpoint["port"] == port
     assert endpoint["url"] == url
+
+
+def _post(url, headers, message):
+    request = urllib.request.Request(
+        url, data=json.dumps(message).encode(), headers=headers, method="POST"
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
+        return response.headers.get("mcp-session-id"), response.read().decode()
+
+
+def _channel_session(url):
+    """A raw streamable-HTTP session: the SDK's typed notifications reject the
+    custom channel method, so we read the standalone stream ourselves."""
+    headers = {
+        "accept": "application/json, text/event-stream",
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+    }
+    session, body = _post(
+        url,
+        headers,
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "e2e", "version": "0"},
+            },
+        },
+    )
+    assert "claude/channel" in body, body
+    headers["mcp-session-id"] = session
+    _post(url, headers, {"jsonrpc": "2.0", "method": "notifications/initialized"})
+    return headers
+
+
+def test_a_comment_the_human_writes_is_pushed_as_a_channel_event(spawn, repo):
+    tui = spawn("--port", str(free_port()))
+    url = mcp_url(tui)
+    opened = threading.Event()
+    outcome = {}
+
+    def listen():
+        try:
+            headers = _channel_session(url)
+            headers["accept"] = "text/event-stream"
+            request = urllib.request.Request(url, headers=headers, method="GET")
+            with urllib.request.urlopen(request, timeout=20) as stream:
+                opened.set()
+                for raw in stream:
+                    line = raw.decode()
+                    if line.startswith("data:") and "notifications/claude/channel" in line:
+                        outcome["value"] = json.loads(line[len("data:") :])
+                        return
+        except (OSError, ValueError, AssertionError, http.client.HTTPException) as error:
+            outcome["error"] = error
+            opened.set()
+
+    worker = threading.Thread(target=listen)
+    worker.start()
+    while not opened.is_set() and worker.is_alive():
+        tui._feed(timeout=0.1)
+
+    tui.send("jjj")
+    tui.send("\r")
+    tui.wait_for(" DIFF ")
+    tui.send("jjjj")
+    tui.send("c")
+    tui.wait_for("comment on app.txt:2")
+    tui.send("ship it")
+    tui.send("\r")
+    tui.wait_for("▌ reviewer")
+
+    while worker.is_alive():
+        tui._feed(timeout=0.1)
+    worker.join()
+    if "error" in outcome:
+        raise outcome["error"]
+    params = outcome["value"]["params"]
+    assert params["content"] == f"comment on app.txt:2 [{repo.name}]\nship it"
+    assert params["meta"]["kind"] == "comment"
+    assert params["meta"]["project"] == repo.name

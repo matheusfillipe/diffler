@@ -1,0 +1,8 @@
+---
+source: crates/diffler/src/ui/mod.rs
+assertion_line: 1280
+expression: terminal.backend()
+---
+" 1 backend…   2 backend…   3 backend…   4 backend…   5 backend…   6 backend…      <a-n> add project "
+" 1   2   3   4   5 backend-graceful…   6  <a-n> add project                                         "
+" 1   2   3   4   5   6                                                                              "

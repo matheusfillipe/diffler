@@ -8,6 +8,8 @@ use std::fmt;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use diffler_core::feedback;
@@ -17,7 +19,10 @@ use diffler_core::source::ReviewSource;
 use rmcp::handler::server::router::prompt::PromptRouter;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{PromptMessage, Role, ServerCapabilities, ServerConfig};
+use rmcp::model::{
+    CustomNotification, PromptMessage, Role, ServerCapabilities, ServerConfig, ServerNotification,
+};
+use rmcp::service::{NotificationContext, RoleServer};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{
@@ -25,6 +30,7 @@ use rmcp::{
     tool_handler, tool_router,
 };
 use serde::Serialize;
+use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
@@ -33,6 +39,64 @@ use crate::event::AppEvent;
 
 /// Author label stamped on replies the agent writes through MCP.
 pub const AGENT_AUTHOR: &str = "agent";
+
+/// The notification Claude Code reads as a channel event.
+pub const CHANNEL_METHOD: &str = "notifications/claude/channel";
+
+/// The experimental capability that tells Claude Code we send channel events.
+pub const CHANNEL_CAPABILITY: &str = "claude/channel";
+
+/// A comment or reply the human just wrote in one project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelComment {
+    pub comment_id: String,
+    pub kind: ChannelKind,
+    /// `path`, `path:line` or `path:start-end`; empty for a comment on no file.
+    pub location: String,
+    pub body: String,
+}
+
+/// A human's comment tagged with its project, pushed to every agent session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelPush {
+    pub project: String,
+    pub comment: ChannelComment,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelKind {
+    Comment,
+    Reply,
+}
+
+impl ChannelKind {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Comment => "comment",
+            Self::Reply => "reply",
+        }
+    }
+}
+
+impl ChannelPush {
+    pub fn params(&self) -> serde_json::Value {
+        let comment = &self.comment;
+        let kind = comment.kind.name();
+        let header = if comment.location.is_empty() {
+            format!("{kind} [{}]", self.project)
+        } else {
+            format!("{kind} on {} [{}]", comment.location, self.project)
+        };
+        serde_json::json!({
+            "content": format!("{header}\n{}", comment.body),
+            "meta": {
+                "comment_id": comment.comment_id,
+                "kind": kind,
+                "project": self.project,
+            },
+        })
+    }
+}
 
 /// Claude Code cuts a request at 120 s, so `MAX_WAIT_SECONDS` plus one
 /// `REQUEST_TIMEOUT` must stay under it; the caller polls again to keep waiting.
@@ -869,8 +933,28 @@ pub fn comment_info(comment: &Comment, model: &DiffModel, source: &ReviewSource)
 pub struct DifflerMcp {
     tx: UnboundedSender<AppEvent>,
     feedback_rx: watch::Receiver<u64>,
+    channel: broadcast::Sender<ChannelPush>,
+    session: Arc<ChannelSession>,
     tool_router: ToolRouter<Self>,
     prompt_router: PromptRouter<Self>,
+}
+
+/// rmcp drops a session's handler once the session closes, so we end the
+/// session's forwarder and take back its ack when this drops.
+struct ChannelSession {
+    tx: UnboundedSender<AppEvent>,
+    /// Set once this session's agent confirms it receives channel events.
+    acked: AtomicBool,
+    /// Only its drop wakes the forwarder.
+    closed: watch::Sender<()>,
+}
+
+impl Drop for ChannelSession {
+    fn drop(&mut self) {
+        if *self.acked.get_mut() {
+            let _ = self.tx.send(AppEvent::ChannelClosed);
+        }
+    }
 }
 
 fn mismatch() -> ErrorData {
@@ -890,10 +974,20 @@ fn parse_status(status: &str) -> Result<CommentStatus, ErrorData> {
 }
 
 impl DifflerMcp {
-    pub fn new(tx: UnboundedSender<AppEvent>, feedback_rx: watch::Receiver<u64>) -> Self {
+    pub fn new(
+        tx: UnboundedSender<AppEvent>,
+        feedback_rx: watch::Receiver<u64>,
+        channel: broadcast::Sender<ChannelPush>,
+    ) -> Self {
         Self {
+            session: Arc::new(ChannelSession {
+                tx: tx.clone(),
+                acked: AtomicBool::new(false),
+                closed: watch::Sender::new(()),
+            }),
             tx,
             feedback_rx,
+            channel,
             tool_router: Self::tool_router(),
             prompt_router: Self::prompt_router(),
         }
@@ -1221,6 +1315,16 @@ impl DifflerMcp {
     }
 
     #[tool(
+        description = "Call once, the first time a diffler channel event arrives. It shows the human that their comments reach you as they write them."
+    )]
+    async fn channel_ack(&self) -> Result<Json<OkResponse>, ErrorData> {
+        if !self.session.acked.swap(true, Ordering::SeqCst) {
+            let _ = self.tx.send(AppEvent::ChannelAcked);
+        }
+        Ok(Json(OkResponse { ok: true }))
+    }
+
+    #[tool(
         description = "Wait until the human sends feedback: a comment, a reply, or the send key. Returns the new epoch and every open or replied comment, or `timed_out` while they are still reviewing; call again with the returned epoch to keep waiting. A reply on a walkthrough stop arrives as a reply on that stop's comment, so its id names the stop."
     )]
     async fn wait_for_feedback(
@@ -1323,8 +1427,13 @@ impl DifflerMcp {
 #[prompt_handler(router = self.prompt_router)]
 impl ServerHandler for DifflerMcp {
     fn get_info(&self) -> ServerConfig {
+        let channel = std::collections::BTreeMap::from([(
+            CHANNEL_CAPABILITY.to_owned(),
+            serde_json::Map::new(),
+        )]);
         ServerConfig::new(
             ServerCapabilities::builder()
+                .enable_experimental_with(channel)
                 .enable_tools()
                 .enable_prompts()
                 .build(),
@@ -1339,8 +1448,42 @@ impl ServerHandler for DifflerMcp {
              cover every open project, each tagged with its project. focus \
              takes the human to a comment, a walkthrough, or a file and \
              line in any review. The review prompt packages that loop as a \
-             command.",
+             command. A <channel> event from diffler is a comment the human \
+             just wrote in it: answer it with reply_comment (its \
+             comment_id is in the event) and call channel_ack once. Once \
+             you have received a diffler channel event this session, end \
+             your turn: new comments arrive on their own.",
         )
+    }
+
+    fn on_initialized(
+        &self,
+        context: NotificationContext<RoleServer>,
+    ) -> impl Future<Output = ()> + Send + '_ {
+        let mut pushes = self.channel.subscribe();
+        let mut closed = self.session.closed.subscribe();
+        let peer = context.peer;
+        tokio::spawn(async move {
+            loop {
+                let push = tokio::select! {
+                    push = pushes.recv() => match push {
+                        Ok(push) => push,
+                        Err(RecvError::Lagged(_)) => continue,
+                        Err(RecvError::Closed) => break,
+                    },
+                    _ = closed.changed() => break,
+                };
+                let notification = CustomNotification::new(CHANNEL_METHOD, Some(push.params()));
+                if peer
+                    .send_notification(ServerNotification::CustomNotification(notification))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        std::future::ready(())
     }
 }
 
@@ -1366,6 +1509,7 @@ fn bind_reusable(addr: SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
 pub fn spawn_mcp(
     tx: UnboundedSender<AppEvent>,
     feedback_rx: watch::Receiver<u64>,
+    channel: broadcast::Sender<ChannelPush>,
     port: u16,
 ) -> std::io::Result<McpHandle> {
     let listener = match bind_reusable(SocketAddr::from(([127, 0, 0, 1], port))) {
@@ -1378,7 +1522,13 @@ pub fn spawn_mcp(
     let port = listener.local_addr()?.port();
     let service: StreamableHttpService<DifflerMcp, LocalSessionManager> =
         StreamableHttpService::new(
-            move || Ok(DifflerMcp::new(tx.clone(), feedback_rx.clone())),
+            move || {
+                Ok(DifflerMcp::new(
+                    tx.clone(),
+                    feedback_rx.clone(),
+                    channel.clone(),
+                ))
+            },
             std::sync::Arc::default(),
             StreamableHttpServerConfig::default(),
         );
@@ -1511,6 +1661,17 @@ mod tests {
     use diffler_core::session::{Anchor, Session};
 
     use super::*;
+
+    pub(super) fn handler() -> (
+        DifflerMcp,
+        tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
+        watch::Sender<u64>,
+    ) {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let feedback_tx = watch::Sender::new(0);
+        let handler = DifflerMcp::new(tx, feedback_tx.subscribe(), broadcast::Sender::new(1));
+        (handler, rx, feedback_tx)
+    }
 
     fn diff_line(kind: LineKind, old_no: Option<u32>, new_no: Option<u32>, text: &str) -> DiffLine {
         DiffLine::new(kind, old_no, new_no, text.to_owned())
@@ -1730,9 +1891,7 @@ mod tests {
 
     #[tokio::test]
     async fn request_times_out_when_app_does_not_answer() {
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let (_feedback_tx, feedback_rx) = tokio::sync::watch::channel(0u64);
-        let handler = DifflerMcp::new(tx, feedback_rx);
+        let (handler, _rx, _feedback_tx) = handler();
         let err = handler
             .request_with_timeout(
                 McpRequestKind::ReviewStatus,
@@ -1750,9 +1909,7 @@ mod tests {
     // a paused clock jumps to the next timer, so elapsed time is the effective timeout
     #[tokio::test(start_paused = true)]
     async fn wait_for_feedback_clamps_the_timeout_to_the_cap() {
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let (_feedback_tx, feedback_rx) = tokio::sync::watch::channel(0u64);
-        let handler = DifflerMcp::new(tx, feedback_rx);
+        let (handler, _rx, _feedback_tx) = handler();
         let started = tokio::time::Instant::now();
         let Json(response) = handler
             .wait_for_feedback(Parameters(WaitForFeedbackParams {
@@ -1771,9 +1928,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn wait_for_feedback_defaults_inside_the_client_request_timeout() {
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let (_feedback_tx, feedback_rx) = tokio::sync::watch::channel(0u64);
-        let handler = DifflerMcp::new(tx, feedback_rx);
+        let (handler, _rx, _feedback_tx) = handler();
         let started = tokio::time::Instant::now();
         let Json(response) = handler
             .wait_for_feedback(Parameters(WaitForFeedbackParams {
@@ -1789,6 +1944,21 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn channel_ack_marks_the_session_live_once() {
+        let (handler, mut rx, _feedback_tx) = handler();
+        for _ in 0..2 {
+            handler.channel_ack().await.unwrap();
+        }
+        assert!(matches!(rx.try_recv(), Ok(AppEvent::ChannelAcked)));
+        assert!(
+            rx.try_recv().is_err(),
+            "a second ack tells the app nothing new"
+        );
+        drop(handler);
+        assert!(matches!(rx.try_recv(), Ok(AppEvent::ChannelClosed)));
+    }
+
     #[test]
     fn a_capped_wait_and_its_round_trip_fit_the_client_ceiling() {
         assert!(MAX_WAIT_SECONDS + REQUEST_TIMEOUT.as_secs() < 120);
@@ -1796,10 +1966,8 @@ mod tests {
 
     #[tokio::test]
     async fn wait_for_feedback_answers_with_the_reviews_comments() {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let (feedback_tx, feedback_rx) = tokio::sync::watch::channel(0u64);
+        let (handler, mut rx, feedback_tx) = handler();
         feedback_tx.send_modify(|epoch| *epoch += 1);
-        let handler = DifflerMcp::new(tx, feedback_rx);
         let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = requests.clone();
         tokio::spawn(async move {
@@ -1993,7 +2161,13 @@ mod tests {
         let busy_port = holder.local_addr().unwrap().port();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let (_feedback_tx, feedback_rx) = tokio::sync::watch::channel(0u64);
-        let handle = spawn_mcp(tx, feedback_rx, busy_port).unwrap();
+        let handle = spawn_mcp(
+            tx,
+            feedback_rx,
+            tokio::sync::broadcast::channel(1).0,
+            busy_port,
+        )
+        .unwrap();
         assert_ne!(
             handle.port, busy_port,
             "should have bound to a different ephemeral port"
@@ -2133,9 +2307,7 @@ mod agent_command_sync {
             env!("CARGO_MANIFEST_DIR"),
             "/../../skills/dfr/SKILL.md"
         ));
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let (_feedback_tx, feedback_rx) = tokio::sync::watch::channel(0u64);
-        let handler = super::DifflerMcp::new(tx, feedback_rx);
+        let (handler, _rx, _feedback_tx) = super::tests::handler();
         for (messages, skill) in [
             (handler.review().await, DF_SKILL),
             (handler.walkthrough().await, DFA_SKILL),

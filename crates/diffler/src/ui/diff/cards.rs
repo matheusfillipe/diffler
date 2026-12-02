@@ -492,11 +492,7 @@ pub(super) fn composer_row_line(
 
 fn composer_title(composer: &Composer) -> String {
     match &composer.kind {
-        ComposerKind::New { anchor } => match (anchor.line, anchor.line_end) {
-            (Some(line), Some(end)) => format!("comment on {}:{line}-{end}", anchor.file),
-            (Some(line), None) => format!("comment on {}:{line}", anchor.file),
-            _ => format!("comment on {}", anchor.file),
-        },
+        ComposerKind::New { anchor } => format!("comment on {}", anchor.location()),
         ComposerKind::Reply { .. } => "reply".to_owned(),
         ComposerKind::Edit { .. } => "edit comment".to_owned(),
     }

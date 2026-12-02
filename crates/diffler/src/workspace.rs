@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use diffler_core::review::Review;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::app::tabs::{TabOp, TabStrip, expand_home, nearby_repos, same_folder};
@@ -14,7 +14,7 @@ use crate::config::{self, CliOverrides};
 use crate::editor::{EditorPurpose, EditorRequest};
 use crate::event::AppEvent;
 use crate::keymap::{self, Resolved};
-use crate::mcp::{self, FocusTarget, McpRequest, McpRequestKind, McpResponse};
+use crate::mcp::{self, ChannelPush, FocusTarget, McpRequest, McpRequestKind, McpResponse};
 
 #[derive(Debug)]
 pub enum WsEvent {
@@ -77,6 +77,9 @@ pub struct Workspace {
     overrides: CliOverrides,
     /// Moves whenever any tab's own epoch does, and never goes back when a tab closes.
     feedback_tx: watch::Sender<u64>,
+    channel_tx: broadcast::Sender<ChannelPush>,
+    /// Agent sessions that confirmed they receive channel events and are still open.
+    live_channels: usize,
     mcp_port: Option<u16>,
     /// Whether the terminal has focus; only the tab in front shares it.
     focused: bool,
@@ -94,6 +97,8 @@ impl Workspace {
             main_tx,
             overrides,
             feedback_tx: watch::Sender::new(0),
+            channel_tx: broadcast::Sender::new(16),
+            live_channels: 0,
             mcp_port: None,
             focused: true,
             hide_bots: app.hides_bots(),
@@ -142,6 +147,10 @@ impl Workspace {
 
     pub fn feedback_rx(&self) -> watch::Receiver<u64> {
         self.feedback_tx.subscribe()
+    }
+
+    pub fn channel_tx(&self) -> broadcast::Sender<ChannelPush> {
+        self.channel_tx.clone()
     }
 
     /// A tab switch can happen between the request and the main loop's next
@@ -249,6 +258,14 @@ impl Workspace {
             }
             WsEvent::Input(event @ (AppEvent::Tick | AppEvent::Resize))
             | WsEvent::Mcp(event @ AppEvent::McpWaiting { .. }) => self.broadcast(&event),
+            WsEvent::Mcp(AppEvent::ChannelAcked) => {
+                self.live_channels += 1;
+                Flow::Continue
+            }
+            WsEvent::Mcp(AppEvent::ChannelClosed) => {
+                self.live_channels = self.live_channels.saturating_sub(1);
+                Flow::Continue
+            }
             WsEvent::Tab(id, event) => match self.tabs.iter().position(|tab| tab.id == id) {
                 Some(index) => self.handle_in(index, event),
                 None => Flow::Idle,
@@ -261,7 +278,9 @@ impl Workspace {
         }
         let tab_flow = self.apply_tab_op();
         self.share_hide_bots();
+        self.share_channel_live();
         self.publish_feedback();
+        self.publish_channel();
         match (flow, tab_flow) {
             (Flow::Quit, _) => Flow::Quit,
             (Flow::Continue, _) | (_, Flow::Continue) => Flow::Continue,
@@ -274,6 +293,12 @@ impl Workspace {
             if tab.app.hides_bots() != self.hide_bots {
                 tab.app.set_hide_bots(self.hide_bots);
             }
+        }
+    }
+
+    fn share_channel_live(&mut self) {
+        for tab in &mut self.tabs {
+            tab.app.agent_activity.live = self.live_channels > 0;
         }
     }
 
@@ -430,6 +455,21 @@ impl Workspace {
         }
         if moved {
             self.feedback_tx.send_modify(|epoch| *epoch += 1);
+        }
+    }
+
+    /// With no agent session listening the send fails, and we drop the push.
+    fn publish_channel(&mut self) {
+        for tab in self
+            .tabs
+            .iter_mut()
+            .filter(|tab| !tab.app.pending_channel.is_empty())
+        {
+            let project = tab.app.project_name();
+            for comment in tab.app.pending_channel.drain(..) {
+                let project = project.clone();
+                let _ = self.channel_tx.send(ChannelPush { project, comment });
+            }
         }
     }
 
@@ -832,6 +872,47 @@ mod tests {
             McpResponse::Error(_)
         ));
         assert_eq!(root(&workspace), canon(&first.root));
+    }
+
+    #[tokio::test]
+    async fn a_comment_in_a_background_tab_is_pushed_with_its_project() {
+        let (first, second) = (changed_repo(), changed_repo());
+        let (mut workspace, _rx) = workspace(&first);
+        workspace.open(&second.root).expect("second project");
+        let mut pushes = workspace.channel_tx().subscribe();
+        let comment = mcp::ChannelComment {
+            comment_id: "c1".to_owned(),
+            kind: mcp::ChannelKind::Comment,
+            location: "a.txt:1".to_owned(),
+            body: "why two?".to_owned(),
+        };
+        workspace.tabs[1].app.pending_channel.push(comment.clone());
+        workspace.handle(WsEvent::Input(AppEvent::Tick));
+        let project = workspace.tabs[1].app.project_name();
+        assert_eq!(
+            pushes.try_recv().ok(),
+            Some(ChannelPush { project, comment })
+        );
+        assert!(workspace.tabs[1].app.pending_channel.is_empty());
+    }
+
+    #[tokio::test]
+    async fn every_tab_shows_live_until_the_last_acked_session_closes() {
+        let (first, second) = (changed_repo(), changed_repo());
+        let (mut workspace, _rx) = workspace(&first);
+        let live = |workspace: &Workspace| -> Vec<bool> {
+            let tabs = workspace.tabs.iter();
+            tabs.map(|tab| tab.app.agent_activity.live).collect()
+        };
+        workspace.handle(WsEvent::Mcp(AppEvent::ChannelAcked));
+        workspace.handle(WsEvent::Mcp(AppEvent::ChannelAcked));
+        workspace.open(&second.root).expect("second project");
+        workspace.handle(WsEvent::Input(AppEvent::Tick));
+        assert_eq!(live(&workspace), [true, true], "a tab opened later too");
+        workspace.handle(WsEvent::Mcp(AppEvent::ChannelClosed));
+        assert_eq!(live(&workspace), [true, true], "one session is still open");
+        workspace.handle(WsEvent::Mcp(AppEvent::ChannelClosed));
+        assert_eq!(live(&workspace), [false, false]);
     }
 
     #[tokio::test]

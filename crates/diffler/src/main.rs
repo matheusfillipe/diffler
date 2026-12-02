@@ -390,7 +390,12 @@ fn start_mcp(
     }
     let port = config.mcp.port;
     let (mcp_tx, _) = workspace::forward(tx, WsEvent::Mcp);
-    match mcp::spawn_mcp(mcp_tx, workspace.feedback_rx(), port) {
+    match mcp::spawn_mcp(
+        mcp_tx,
+        workspace.feedback_rx(),
+        workspace.channel_tx(),
+        port,
+    ) {
         Ok(handle) => {
             workspace.set_mcp_port(handle.port);
             Some(handle)

@@ -18,12 +18,21 @@ import {
 const DEFAULT_HOST = "127.0.0.1";
 const ENDPOINT_FILE = join(".diffler", "mcp.json");
 // A missing diffler is common (a human starts Claude before the TUI), so the
-// background retry below stops at a ceiling.
+// background retry below stops at a ceiling until the agent acks a channel
+// event: from then on it waits for pushes and calls nothing, so we retry on.
 const RETRY_MS = Number(process.env.DIFFLER_MCP_RETRY_MS) || 3000;
 const RETRY_MAX_MS = Number(process.env.DIFFLER_MCP_RETRY_MAX_MS) || 10 * 60 * 1000;
 // Longer than a client's own request ceiling, so a hung diffler fails the
 // call itself, with the diagnosis this proxy can give.
 const CALL_DEADLINE_MS = Number(process.env.DIFFLER_MCP_CALL_DEADLINE_MS) || 110_000;
+// Clients read the instructions once at initialize, so we hold the handshake
+// this long for diffler's own and fall back to ours when it is missing.
+const INSTRUCTIONS_WAIT_MS = 1500;
+const FALLBACK_INSTRUCTIONS =
+  "diffler code review: its tools appear once diffler runs in this repository. " +
+  "A <channel> event from diffler is a comment the human wrote in it: answer it with reply_comment and call channel_ack once.";
+// A hung diffler leaves the DELETE hanging, so we close the client after this long anyway.
+const TERMINATE_WAIT_MS = 1000;
 
 const PROXY_TOOLS = [
   {
@@ -193,12 +202,17 @@ class CallDeadline extends Error {}
 
 // Dropping the `upstream` reference alone leaves the transport's
 // AbortController and reconnection timer alive, so we close every client we
-// abandon.
+// abandon. We end its diffler session first, since every push resets that
+// session's idle timer and keeps it open forever.
 function closeQuietly(client) {
   if (!client) {
     return;
   }
-  client.close().catch(() => {});
+  const terminated = client.transport?.terminateSession?.() ?? Promise.resolve();
+  const waited = new Promise((resolve) => setTimeout(resolve, TERMINATE_WAIT_MS).unref());
+  Promise.race([terminated, waited])
+    .catch(() => {})
+    .finally(() => client.close().catch(() => {}));
 }
 
 function withDeadline(client, fn, meta) {
@@ -266,38 +280,51 @@ function resolveUrl(opts) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const server = new Server(
-    { name: "diffler", version: "0.1.0" },
-    { capabilities: { tools: {} } },
-  );
-
+  let server = null;
   let upstream = null;
   let upstreamMeta = null;
   let connecting = null;
   let retryActive = false;
   let pendingBindNotice = null;
+  let channelAcked = false;
 
   const connect = async () => {
     const { url, ambiguous } = resolveUrl(opts);
     const client = new Client({ name: "diffler-mcp-proxy", version: "0.1.0" });
+    client.fallbackNotificationHandler = async (notification) => {
+      server?.notification(notification).catch(() => {});
+    };
     await client.connect(new StreamableHTTPClientTransport(new URL(url)));
     // A registered pid can be alive while its MCP server is not (mid-restart,
     // a crashed listener), so we make one round trip before caching.
-    await client.listTools();
+    try {
+      await client.listTools();
+    } catch (err) {
+      closeQuietly(client);
+      throw err;
+    }
     // We cache synchronously after the await so a later close can't race ahead of it.
     upstream = client;
     upstreamMeta = describeUrl(url);
     pendingBindNotice = ambiguous
       ? `Bound to ${upstreamMeta} because several diffler instances are running; call use_instance to switch.`
       : null;
+    // A restarted diffler is a new session, so we replay the agent's ack to it.
+    if (channelAcked) {
+      client.callTool({ name: "channel_ack", arguments: {} }).catch(() => {});
+    }
+    // Pushes only reach a connected proxy, so we reconnect on our own when
+    // diffler goes away, and close the old client so only one client forwards them.
     const drop = () => {
       if (upstream === client) {
         upstream = null;
+        closeQuietly(client);
+        startRetryingUpstream();
       }
     };
     client.onclose = drop;
     client.onerror = drop;
-    server.sendToolListChanged?.().catch(() => {});
+    server?.sendToolListChanged?.().catch(() => {});
     return client;
   };
 
@@ -313,6 +340,14 @@ async function main() {
     return connecting;
   };
 
+  // Another call may have replaced the upstream meanwhile, and that one stays.
+  const dropUpstream = (client) => {
+    closeQuietly(client);
+    if (upstream === client) {
+      upstream = null;
+    }
+  };
+
   // A missed deadline drops the upstream and fails at once, so a hung diffler
   // costs one wait; any other failure gets one reconnect and retry.
   const withUpstream = async (fn) => {
@@ -324,8 +359,7 @@ async function main() {
         return await withDeadline(client, fn, meta);
       } catch (err) {
         if (err instanceof CallDeadline) {
-          closeQuietly(client);
-          upstream = null;
+          dropUpstream(client);
         }
         throw err;
       }
@@ -336,8 +370,7 @@ async function main() {
       if (err instanceof CallDeadline) {
         throw err;
       }
-      closeQuietly(client);
-      upstream = null;
+      dropUpstream(client);
       return await attempt();
     }
   };
@@ -354,12 +387,12 @@ async function main() {
       try {
         await ensureUpstream();
         retryActive = false;
-        server.sendToolListChanged?.().catch(() => {});
+        server?.sendToolListChanged?.().catch(() => {});
         return;
       } catch {
         // still unreachable
       }
-      if (Date.now() >= deadline) {
+      if (Date.now() >= deadline && !channelAcked) {
         retryActive = false;
         return;
       }
@@ -371,6 +404,9 @@ async function main() {
   const forwardCall = async (params) => {
     try {
       const result = await withUpstream((client) => client.callTool(params));
+      if (params.name === "channel_ack" && !result.isError) {
+        channelAcked = true;
+      }
       if (!pendingBindNotice) {
         return result;
       }
@@ -433,6 +469,19 @@ async function main() {
     };
   };
 
+  const firstConnect = ensureUpstream();
+  const instructions = await Promise.race([
+    firstConnect.then((client) => client.getInstructions()).catch(() => undefined),
+    new Promise((resolve) => setTimeout(resolve, INSTRUCTIONS_WAIT_MS)),
+  ]);
+  server = new Server(
+    { name: "diffler", version: "0.1.0" },
+    {
+      capabilities: { tools: {}, experimental: { "claude/channel": {} } },
+      instructions: instructions ?? FALLBACK_INSTRUCTIONS,
+    },
+  );
+
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     let upstreamTools = [];
     try {
@@ -456,7 +505,7 @@ async function main() {
   await server.connect(new StdioServerTransport());
   // stdout is the MCP channel, so we write the startup diagnosis to stderr and
   // stay up to reconnect when diffler starts.
-  void ensureUpstream().catch((err) => {
+  void firstConnect.catch((err) => {
     process.stderr.write(`diffler-mcp: ${err.message ?? err}\n`);
   });
 }

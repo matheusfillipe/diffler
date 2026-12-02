@@ -174,6 +174,10 @@ claude plugin install diffler@diffler
 This also adds `/df` to answer your comments, `/dfa` for a walkthrough of a
 change, and `/dfr` to review one.
 
+Start Claude with `claude --dangerously-load-development-channels plugin:diffler@diffler`
+to get your comments pushed into the session as you write them (a research
+preview). Without it, the agent checks for them with `/df`.
+
 </details>
 
 <details>

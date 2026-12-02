@@ -8,6 +8,7 @@ use unicode_width::UnicodeWidthChar;
 use super::{App, DiffRow, Flow, suggestion, text_edit};
 use crate::editor::{EditorPurpose, TextBoxTarget};
 use crate::keymap::Action;
+use crate::mcp::{ChannelComment, ChannelKind};
 
 /// What the composer will do with its buffer once submitted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -332,17 +333,26 @@ impl App {
         let source = self.human_review_source();
         match kind {
             ComposerKind::New { anchor } => {
-                self.review
+                let id = self
+                    .review
                     .session_for_mut(&source)
-                    .add_comment(anchor, &self.author, &body);
+                    .add_comment(anchor.clone(), &self.author, &body)
+                    .id
+                    .clone();
+                self.queue_channel_push(ChannelKind::Comment, id, &anchor, body);
                 self.after_session_change();
             }
             ComposerKind::Reply { comment_id } => {
-                if self
-                    .review
-                    .session_for_mut(&source)
-                    .reply(&comment_id, &self.author, &body)
-                {
+                let session = self.review.session_for_mut(&source);
+                // we keep forge threads out of the agent's session, since the forge's people own them
+                let local_root = session
+                    .comment(&comment_id)
+                    .filter(|root| root.remote_id.is_none())
+                    .map(|root| root.anchor.clone());
+                if session.reply(&comment_id, &self.author, &body) {
+                    if let Some(anchor) = local_root {
+                        self.queue_channel_push(ChannelKind::Reply, comment_id, &anchor, body);
+                    }
                     self.after_session_change();
                 } else {
                     self.error("comment is gone; reply dropped");
@@ -361,6 +371,21 @@ impl App {
                 }
             }
         }
+    }
+
+    fn queue_channel_push(
+        &mut self,
+        kind: ChannelKind,
+        comment_id: String,
+        anchor: &Anchor,
+        body: String,
+    ) {
+        self.pending_channel.push(ChannelComment {
+            comment_id,
+            kind,
+            location: anchor.location(),
+            body,
+        });
     }
 }
 
@@ -604,6 +629,90 @@ mod tests {
         let mut composer = Composer::new(ComposerKind::New { anchor: anchor() }, "ab".to_owned());
         composer.cursor = 99;
         assert_eq!(caret(&composer.display(40)), (0, 2));
+    }
+
+    fn pushes(app: &App) -> Vec<(ChannelKind, String, String)> {
+        app.pending_channel
+            .iter()
+            .map(|push| (push.kind, push.comment_id.clone(), push.location.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn a_human_comment_and_reply_each_queue_one_push() {
+        let (_fixture, mut app) = crate::test_support::standard_app();
+        let range = Anchor {
+            line_end: Some(3),
+            ..anchor()
+        };
+        app.apply_comment(ComposerKind::New { anchor: range }, "why 42?");
+        let id = app.review.session.comments[0].id.clone();
+        app.apply_comment(
+            ComposerKind::Reply {
+                comment_id: id.clone(),
+            },
+            "and why here?",
+        );
+        assert_eq!(
+            pushes(&app),
+            [
+                (
+                    ChannelKind::Comment,
+                    id.clone(),
+                    "src/lib.rs:2-3".to_owned()
+                ),
+                (ChannelKind::Reply, id, "src/lib.rs:2-3".to_owned()),
+            ]
+        );
+        assert_eq!(app.pending_channel[1].body, "and why here?");
+    }
+
+    #[test]
+    fn edits_forge_threads_and_agent_writes_queue_no_push() {
+        use crate::mcp::McpRequestKind;
+
+        let (_fixture, mut app) = crate::test_support::standard_app();
+        let id = app
+            .review
+            .session
+            .add_comment(anchor(), "reviewer", "from the forge")
+            .id
+            .clone();
+        app.review.session.comments[0].remote_id = Some("7".to_owned());
+        app.apply_comment(
+            ComposerKind::Reply {
+                comment_id: id.clone(),
+            },
+            "answering the forge",
+        );
+        app.apply_comment(
+            ComposerKind::Edit {
+                comment_id: id.clone(),
+            },
+            "rewritten",
+        );
+        for as_human in [false, true] {
+            app.handle_mcp(McpRequestKind::ReplyComment {
+                id: id.clone(),
+                body: "agent words".to_owned(),
+                as_human,
+            });
+        }
+        app.handle_mcp(McpRequestKind::AddComment {
+            file: "src/lib.rs".to_owned(),
+            line: 2,
+            line_end: None,
+            body: "a draft in the human's name".to_owned(),
+            as_human: true,
+            outside_diff: false,
+        });
+        assert_eq!(
+            app.review.session.comments.len(),
+            2,
+            "the agent's draft landed"
+        );
+        assert_eq!(app.review.session.comments[0].replies.len(), 3);
+        assert!(app.pending_channel.is_empty(), "{:?}", pushes(&app));
     }
 
     #[test]

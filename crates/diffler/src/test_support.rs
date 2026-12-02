@@ -227,6 +227,13 @@ pub(crate) fn standard_fixture() -> Fixture {
     fixture
 }
 
+/// An App on the standard fixture, which the caller keeps alive with it.
+pub(crate) fn standard_app() -> (Fixture, App) {
+    let fixture = standard_fixture();
+    let app = App::new(fixture.review(), crate::config::LoadedConfig::default());
+    (fixture, app)
+}
+
 /// We colocate jj after the fixed-time git history exists, so no jj-authored
 /// timestamp reaches a snapshot.
 pub(crate) fn jj_fixture() -> Fixture {

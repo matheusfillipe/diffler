@@ -17,6 +17,7 @@ use rmcp::ServiceExt as _;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ClientConfig};
 use rmcp::transport::StreamableHttpClientTransport;
 use serde_json::{Value, json};
+use tokio::sync::broadcast;
 use tokio::sync::mpsc::{self, UnboundedSender};
 
 fn anchor_on_line_two() -> Anchor {
@@ -36,6 +37,8 @@ struct Harness {
     _fixture: Fixture,
     tx: UnboundedSender<AppEvent>,
     client: McpClient,
+    channel: broadcast::Sender<mcp::ChannelPush>,
+    port: u16,
 }
 
 /// The event pump mirrors the main loop's recv → `App::handle`.
@@ -48,6 +51,7 @@ async fn start(seed: impl FnOnce(&mut App)) -> Harness {
 
     let (tx, mut rx) = mpsc::unbounded_channel();
     let feedback_rx = app.feedback_tx.subscribe();
+    let channel = broadcast::Sender::new(16);
     tokio::spawn(async move {
         while let Some(event) = rx.recv().await {
             if app.handle(event) == Flow::Quit {
@@ -55,7 +59,7 @@ async fn start(seed: impl FnOnce(&mut App)) -> Harness {
             }
         }
     });
-    let handle = mcp::spawn_mcp(tx.clone(), feedback_rx, 0).expect("mcp server");
+    let handle = mcp::spawn_mcp(tx.clone(), feedback_rx, channel.clone(), 0).expect("mcp server");
 
     let transport =
         StreamableHttpClientTransport::from_uri(format!("http://127.0.0.1:{}/mcp", handle.port));
@@ -67,6 +71,8 @@ async fn start(seed: impl FnOnce(&mut App)) -> Harness {
         _fixture: fixture,
         tx,
         client,
+        channel,
+        port: handle.port,
     }
 }
 
@@ -435,4 +441,80 @@ async fn wait_for_feedback_times_out_without_feedback() {
     let payload = structured(&result);
     assert_eq!(payload["timed_out"], true);
     assert_eq!(payload["epoch"], 0);
+}
+
+#[derive(Clone)]
+struct ChannelListener(UnboundedSender<rmcp::model::CustomNotification>);
+
+impl rmcp::ClientHandler for ChannelListener {
+    fn on_custom_notification(
+        &self,
+        notification: rmcp::model::CustomNotification,
+        _: rmcp::service::NotificationContext<rmcp::RoleClient>,
+    ) -> impl Future<Output = ()> + Send + '_ {
+        let _ = self.0.send(notification);
+        std::future::ready(())
+    }
+}
+
+async fn wait_for_subscribers(channel: &broadcast::Sender<mcp::ChannelPush>, count: usize) {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while channel.receiver_count() != count {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the session forwarders settle");
+}
+
+#[tokio::test]
+async fn a_channel_push_reaches_a_connected_session_until_it_closes() {
+    let harness = start(|_| {}).await;
+    let (seen_tx, mut seen) = mpsc::unbounded_channel();
+    let transport =
+        StreamableHttpClientTransport::from_uri(format!("http://127.0.0.1:{}/mcp", harness.port));
+    let listener = ChannelListener(seen_tx)
+        .serve(transport)
+        .await
+        .expect("listener");
+    let info = listener.peer_info().expect("server info");
+    let experimental = info.capabilities.experimental.as_ref();
+    assert!(experimental.is_some_and(|caps| caps.contains_key(mcp::CHANNEL_CAPABILITY)));
+
+    // each session subscribes once the client says it is initialized
+    wait_for_subscribers(&harness.channel, 2).await;
+    harness
+        .channel
+        .send(mcp::ChannelPush {
+            project: "widgets".to_owned(),
+            comment: mcp::ChannelComment {
+                comment_id: "c1".to_owned(),
+                kind: mcp::ChannelKind::Reply,
+                location: "src/lib.rs:2".to_owned(),
+                body: "why 42?".to_owned(),
+            },
+        })
+        .expect("a subscriber");
+
+    let notification = tokio::time::timeout(std::time::Duration::from_secs(5), seen.recv())
+        .await
+        .expect("the push arrives")
+        .expect("listener alive");
+    assert_eq!(notification.method, mcp::CHANNEL_METHOD);
+    let params = notification.params.expect("params");
+    assert_eq!(
+        params["content"],
+        "reply on src/lib.rs:2 [widgets]\nwhy 42?"
+    );
+    assert_eq!(params["meta"]["comment_id"], "c1");
+    assert_eq!(params["meta"]["kind"], "reply");
+
+    let result = listener
+        .call_tool(CallToolRequestParams::new("channel_ack"))
+        .await
+        .expect("channel_ack");
+    assert_eq!(structured(&result)["ok"], true);
+
+    listener.cancel().await.expect("listener closes");
+    wait_for_subscribers(&harness.channel, 1).await;
 }

@@ -32,11 +32,7 @@ pub fn to_markdown(session: &Session, model: &DiffModel, opts: &FeedbackOptions<
 
 fn render_comment(out: &mut String, comment: &Comment, model: &DiffModel, include_resolved: bool) {
     let anchor = &comment.anchor;
-    let _ = match (anchor.line, anchor.line_end) {
-        (Some(line), Some(end)) => writeln!(out, "### {}:{line}-{end}", anchor.file),
-        (Some(line), None) => writeln!(out, "### {}:{line}", anchor.file),
-        _ => writeln!(out, "### {}", anchor.file),
-    };
+    let _ = writeln!(out, "### {}", anchor.location());
 
     if let Some(line) = anchor.line {
         match comment_context(anchor, model, line) {

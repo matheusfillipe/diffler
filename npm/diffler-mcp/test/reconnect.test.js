@@ -26,10 +26,25 @@ function reply(method, params) {
   }
 }
 
-async function startBackend() {
+// A fake diffler: it serves the notification stream so it can push, answers
+// every request `hang` lets through, and records what the proxy sends. We
+// keep each hung request's socket so a test can check the proxy closes that
+// exact connection, since the initialize handshake shares the pool.
+async function startBackend({ instructions, hang = () => false } = {}) {
+  const streams = [];
+  const calls = [];
+  const hungSockets = [];
+  let deletes = 0;
   const http = createServer((req, res) => {
-    if (req.method !== "POST") {
-      res.writeHead(405).end();
+    if (req.method === "GET") {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.flushHeaders();
+      streams.push(res);
+      return;
+    }
+    if (req.method === "DELETE") {
+      deletes += 1;
+      res.writeHead(200).end();
       return;
     }
     const chunks = [];
@@ -40,90 +55,55 @@ async function startBackend() {
         res.writeHead(202).end();
         return;
       }
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: reply(msg.method, msg.params) }));
+      if (hang(msg)) {
+        hungSockets.push(req.socket);
+        return;
+      }
+      if (msg.method === "tools/call") {
+        calls.push(msg.params);
+      }
+      const result = reply(msg.method, msg.params);
+      const headers = { "content-type": "application/json" };
+      if (msg.method === "initialize") {
+        headers["mcp-session-id"] = "session-1";
+        if (instructions) {
+          result.instructions = instructions;
+        }
+      }
+      res.writeHead(200, headers);
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
     });
   });
   await new Promise((resolve) => http.listen(0, "127.0.0.1", resolve));
   return {
     port: http.address().port,
-    close: () => new Promise((resolve) => http.close(resolve)),
+    streams,
+    calls,
+    hungSockets,
+    deletes: () => deletes,
+    push: (method, params) => {
+      for (const stream of streams) {
+        stream.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method, params })}\n\n`);
+      }
+    },
+    // A hung request's connection never ends, so a graceful close() would wait forever.
+    close: () => {
+      http.closeAllConnections();
+      return new Promise((resolve) => http.close(resolve));
+    },
   };
 }
 
 // We answer two tools/list calls (the connect liveness check and the first
 // forwarded one) before hanging, like a diffler that connected and then hung.
-async function startBackendThatHangsOnASecondToolsList() {
+function startBackendThatHangsOnASecondToolsList() {
   let toolsListCalls = 0;
-  const http = createServer((req, res) => {
-    if (req.method !== "POST") {
-      res.writeHead(405).end();
-      return;
-    }
-    const chunks = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
-      const msg = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      if (msg.id === undefined) {
-        res.writeHead(202).end();
-        return;
-      }
-      if (msg.method === "tools/list") {
-        toolsListCalls += 1;
-        if (toolsListCalls > 2) {
-          return;
-        }
-      }
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: reply(msg.method, msg.params) }));
-    });
+  return startBackend({
+    hang: (msg) => msg.method === "tools/list" && (toolsListCalls += 1) > 2,
   });
-  await new Promise((resolve) => http.listen(0, "127.0.0.1", resolve));
-  return {
-    port: http.address().port,
-    close: () => {
-      http.closeAllConnections();
-      return new Promise((resolve) => http.close(resolve));
-    },
-  };
 }
 
-// We record each hung request's socket so a test can check the proxy closes
-// that exact connection, since the initialize handshake shares the pool.
-async function startHangingBackend() {
-  const hungSockets = [];
-  const http = createServer((req, res) => {
-    if (req.method !== "POST") {
-      res.writeHead(405).end();
-      return;
-    }
-    const chunks = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
-      const msg = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      if (msg.id === undefined) {
-        res.writeHead(202).end();
-        return;
-      }
-      if (msg.method === "tools/call") {
-        hungSockets.push(req.socket);
-        return;
-      }
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: reply(msg.method, msg.params) }));
-    });
-  });
-  await new Promise((resolve) => http.listen(0, "127.0.0.1", resolve));
-  return {
-    port: http.address().port,
-    hungSockets,
-    // The hung request's connection never ends, so a graceful close() would wait forever.
-    close: () => {
-      http.closeAllConnections();
-      return new Promise((resolve) => http.close(resolve));
-    },
-  };
-}
+const startHangingBackend = () => startBackend({ hang: (msg) => msg.method === "tools/call" });
 
 // We give every proxy its own empty registry dir so a test never sees a real
 // diffler running on this machine.
@@ -416,6 +396,7 @@ test("a call that never answers closes the abandoned connection at the deadline"
       () => backend.hungSockets[0].destroyed,
       "the proxy closes the connection it abandoned at the deadline, not just the reference",
     );
+    assert.equal(backend.deletes(), 1, "the proxy ends the abandoned diffler session");
   } finally {
     proxy.kill();
     await backend.close().catch(() => {});
@@ -452,6 +433,99 @@ test("the background retry stops at its ceiling", async () => {
   } finally {
     proxy.kill();
     await backend?.close().catch(() => {});
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+async function waitForMethod(proxy, method) {
+  for (;;) {
+    const notification = await proxy.waitForNotification();
+    if (notification.method === method) {
+      return notification;
+    }
+  }
+}
+
+test("forwards diffler's instructions and declares the channel capability", async () => {
+  const repo = tmpRepo();
+  const backend = await startBackend({ instructions: "fake diffler instructions" });
+  writeEndpoint(repo, backend.port);
+  const proxy = driveProxy(repo);
+  try {
+    const init = await proxy.request("initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "test", version: "0" },
+    });
+    assert.equal(init.result.instructions, "fake diffler instructions");
+    assert.deepEqual(init.result.capabilities.experimental, { "claude/channel": {} });
+  } finally {
+    proxy.kill();
+    await backend.close();
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("falls back to its own instructions when diffler is missing", async () => {
+  const dir = tmpRepo();
+  const proxy = driveProxy(dir, []);
+  try {
+    const init = await proxy.request("initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "test", version: "0" },
+    });
+    assert.match(init.result.instructions, /diffler code review/);
+  } finally {
+    proxy.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("forwards diffler's channel notifications to the client", async () => {
+  const repo = tmpRepo();
+  const backend = await startBackend();
+  writeEndpoint(repo, backend.port);
+  const proxy = await handshake(driveProxy(repo));
+  try {
+    await waitUntil(() => backend.streams.length > 0, "the proxy opens diffler's notification stream");
+    const params = { content: "reply on src/lib.rs:2 [widgets]\nwhy 42?", meta: { comment_id: "c1" } };
+    const arrived = waitForMethod(proxy, "notifications/claude/channel");
+    backend.push("notifications/claude/channel", params);
+    assert.deepEqual((await arrived).params, params);
+  } finally {
+    proxy.kill();
+    await backend.close();
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("after an ack, retries past its ceiling and replays the ack to a restarted diffler", async () => {
+  const repo = tmpRepo();
+  let backend = await startBackend();
+  writeEndpoint(repo, backend.port);
+  const proxy = await handshake(
+    driveProxy(repo, ["--repo", repo], { DIFFLER_MCP_RETRY_MS: "20", DIFFLER_MCP_RETRY_MAX_MS: "100" }),
+  );
+  try {
+    const ack = { name: "channel_ack", arguments: {} };
+    await proxy.request("tools/call", ack);
+    await waitUntil(() => backend.streams.length > 0, "the proxy opens diffler's notification stream");
+
+    await backend.close();
+    // the agent waits for pushes and calls nothing, so only the background retry runs
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    backend = await startBackend();
+    writeEndpoint(repo, backend.port);
+    await waitUntil(
+      () => backend.calls.some((call) => call.name === "channel_ack"),
+      "the proxy reconnects on its own and acks again",
+      8000,
+    );
+    assert.deepEqual(backend.calls[0], ack);
+  } finally {
+    proxy.kill();
+    await backend.close().catch(() => {});
     rmSync(repo, { recursive: true, force: true });
   }
 });

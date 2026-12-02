@@ -73,6 +73,10 @@ pub enum AppEvent {
     McpWaiting {
         until: Instant,
     },
+    /// An agent session confirmed it receives the human's comments as channel events.
+    ChannelAcked,
+    /// An acked agent session closed.
+    ChannelClosed,
     /// A shelled-out network git op (`app::GitOp`) finished.
     GitDone {
         label: String,

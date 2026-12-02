@@ -73,7 +73,8 @@ this review when `$ARGUMENTS` is empty:
    stop or note of that walkthrough, arriving as a reply on that comment; the
    id names which one. Answer in its thread with `reply_comment`. Revise the
    walkthrough with `publish_walkthrough` when asked to change it, and keep
-   waiting.
+   waiting. Once you have received a diffler channel event this session, end
+   your turn: new comments arrive on their own.
 
 Every diffler tool call already shows in the human's status bar. Before a
 stretch of work no tool call covers, such as reading the code around the

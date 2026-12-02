@@ -24,7 +24,9 @@ Check the diffler review and respond to the human's feedback:
    returns: the human just sent new feedback. It answers within 55 seconds; a
    `timed_out` result means they are still reviewing, so call it again. If the
    call itself fails, check `review_status`: diffler is closed only when that
-   fails too, otherwise keep waiting.
+   fails too, otherwise keep waiting. Once you have received a diffler
+   channel event this session, end your turn: new comments arrive on their
+   own.
 
 Every diffler tool call already shows in the human's status bar. Before a
 stretch of work no tool call covers, such as editing the code a comment asks

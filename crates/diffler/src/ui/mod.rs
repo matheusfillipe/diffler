@@ -27,7 +27,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::{AgentActivity, App, BranchAction, Modal, Screen, Severity, fuzzy};
+use crate::app::{App, BranchAction, Modal, Screen, Severity, ShownActivity, fuzzy};
 use crate::keymap::{Action, render_chord};
 use crate::theme::Theme;
 use crate::transient::TransientKind;
@@ -963,7 +963,8 @@ fn claim_lead_cell(spans: &mut Vec<Span<'static>>, theme: &Theme) {
 /// `agent · <focus>[ · <file>]` in at most `room` cells, dropping the file
 /// first, then eliding the focus.
 fn agent_activity_spans(
-    activity: &AgentActivity,
+    focus: &str,
+    file: Option<&str>,
     theme: &Theme,
     on_panel: impl Fn(Color) -> Style,
     room: usize,
@@ -977,13 +978,13 @@ fn agent_activity_spans(
         Span::styled(" · ", on_panel(theme.dim)),
         Span::styled("agent", on_panel(theme.purple)),
     ];
-    let focus = format!(" · {}", activity.focus);
+    let focus = format!(" · {focus}");
     let left = room - lead;
     if left < " · ".width() + MIN_FOCUS {
         return spans;
     }
     spans.push(Span::styled(elide(&focus, left), on_panel(theme.fg)));
-    if let Some(file) = &activity.file {
+    if let Some(file) = file {
         let file = format!(" · {file}");
         if focus.width() + file.width() <= left {
             spans.push(Span::styled(file, on_panel(theme.dim)));
@@ -1105,14 +1106,20 @@ pub(super) fn status_bar(app: &App, width: u16) -> Line<'static> {
             Span::styled(format!("{} ", message.text), on_panel(fg))
         });
     if app.config.ui.show_agent_activity
-        && let Some(activity) = &app.agent_activity.current
+        && let Some(shown) = app.agent_activity.shown()
     {
         let used: usize = spans.iter().chain(&tail).map(Span::width).sum();
         let reserved = message
             .as_ref()
             .map_or(0, |message| message.content.width() + 2);
         let room = (width as usize).saturating_sub(used + reserved);
-        spans.extend(agent_activity_spans(activity, theme, on_panel, room));
+        let (focus, file) = match shown {
+            ShownActivity::Reported(activity) => {
+                (activity.focus.as_str(), activity.file.as_deref())
+            }
+            ShownActivity::Live => ("live", None),
+        };
+        spans.extend(agent_activity_spans(focus, file, theme, on_panel, room));
     }
     spans.extend(tail);
     if let Some(message) = message {
@@ -1231,28 +1238,60 @@ mod tests {
         assert!(text.contains(" PR #7 "), "{text}");
     }
 
-    #[test]
-    fn the_status_bar_shows_the_agents_live_activity() {
+    fn status_bar_backend(app: &crate::app::App) -> ratatui::backend::TestBackend {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
         use ratatui::widgets::Paragraph;
 
-        use crate::app::App;
-        use crate::config::LoadedConfig;
-        use crate::test_support::standard_fixture;
-
-        let fixture = standard_fixture();
-        let mut app = App::new(fixture.review(), LoadedConfig::default());
-        app.set_agent_activity("writing the walkthrough", Some("src/lib.rs"));
-
         let mut terminal = Terminal::new(TestBackend::new(100, 1)).expect("terminal");
         terminal
             .draw(|frame| {
-                let bar = super::status_bar(&app, 100);
+                let bar = super::status_bar(app, 100);
                 frame.render_widget(Paragraph::new(bar), frame.area());
             })
             .expect("draw");
+        terminal.backend().clone()
+    }
+
+    #[test]
+    fn a_crowded_tab_row_shortens_names_then_shows_numbers() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::widgets::Paragraph;
+
+        let (_fixture, app) = crate::test_support::standard_app();
+        let strip = crate::app::tabs::TabStrip {
+            names: (1..=6)
+                .map(|n| format!("backend-graceful-shutdown-{n}"))
+                .collect(),
+            active: 4,
+        };
+        let widths = [100, 60, 30];
+        let mut terminal = Terminal::new(TestBackend::new(100, 3)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                for (y, width) in (0..).zip(widths) {
+                    let area = ratatui::layout::Rect::new(0, y, width, 1);
+                    let row = super::tab_row(&app, &strip, width);
+                    frame.render_widget(Paragraph::new(row), area);
+                }
+            })
+            .expect("draw");
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn the_status_bar_shows_the_agents_live_activity() {
+        let (_fixture, mut app) = crate::test_support::standard_app();
+        app.set_agent_activity("writing the walkthrough", Some("src/lib.rs"));
+        insta::assert_snapshot!(status_bar_backend(&app));
+    }
+
+    #[test]
+    fn the_status_bar_shows_an_agent_that_receives_comments_live() {
+        let (_fixture, mut app) = crate::test_support::standard_app();
+        app.agent_activity.live = true;
+        insta::assert_snapshot!(status_bar_backend(&app));
     }
 
     #[test]
