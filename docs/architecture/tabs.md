@@ -24,7 +24,9 @@ switching back finds a tab exactly where it was left.
   the tab owning it (`App::owns_id`). `get_diff`, `add_comment`,
   `mark_viewed` and `publish_walkthrough` take `project` (a folder name,
   or a path when two names clash) and default to the tab in front.
-  `open_project` opens a tab behind the one in front. The workspace keeps
+  `open_project` opens a tab behind the one in front, and `close_project`
+  closes the tab `project` names unless it is the last one or the human is
+  typing in it. The workspace keeps
   its own feedback epoch and bumps it whenever any tab's moves, so closing
   a tab never moves it back.
 - Worktrees: a git worktree or jj workspace is a folder, so it opens as a

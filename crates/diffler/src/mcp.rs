@@ -190,6 +190,8 @@ pub enum McpRequestKind {
     OpenProject {
         path: String,
     },
+    /// Closes the tab the request's `project` names.
+    CloseProject,
     /// Takes the human to `target`, with `note` in the status line.
     Focus {
         target: FocusTarget,
@@ -729,6 +731,12 @@ pub struct OpenProjectParams {
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct CloseProjectParams {
+    /// The project to close: its folder name from `review_status`, or its path.
+    pub project: String,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct FocusParams {
     /// A comment id (from `get_comments`, `add_comment` or `get_walkthrough`) or a
     /// walkthrough id. Takes the human to it in whichever review holds it.
@@ -1256,6 +1264,22 @@ impl DifflerMcp {
         let kind = McpRequestKind::OpenProject { path: params.path };
         match self.request(kind).await? {
             McpResponse::ProjectOpened(project) => Ok(Json(project)),
+            _ => Err(mismatch()),
+        }
+    }
+
+    #[tool(
+        description = "Close a project tab in the human's diffler once you are done with it. Its comments stay saved for the next time it opens. The human's last tab stays open, and a tab where they are writing refuses until they finish."
+    )]
+    async fn close_project(
+        &self,
+        Parameters(params): Parameters<CloseProjectParams>,
+    ) -> Result<Json<OkResponse>, ErrorData> {
+        match self
+            .request_in(Some(params.project), McpRequestKind::CloseProject)
+            .await?
+        {
+            McpResponse::Ok => Ok(Json(OkResponse { ok: true })),
             _ => Err(mismatch()),
         }
     }

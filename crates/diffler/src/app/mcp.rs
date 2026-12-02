@@ -83,8 +83,10 @@ impl App {
                 Err(err) => McpResponse::Error(err),
             },
             McpRequestKind::ReportActivity { .. } => McpResponse::Ok,
-            McpRequestKind::OpenProject { .. } => {
-                McpResponse::Error("only the workspace holding the tabs opens a project".to_owned())
+            McpRequestKind::OpenProject { .. } | McpRequestKind::CloseProject => {
+                McpResponse::Error(
+                    "only the workspace holding the tabs opens or closes a project".to_owned(),
+                )
             }
             McpRequestKind::Focus { target, note } => {
                 let response = self.agent_focus(target, note);
@@ -177,6 +179,7 @@ impl App {
             McpRequestKind::PublishWalkthrough { .. } => ("publishing a walkthrough", None),
             McpRequestKind::GetWalkthrough { .. } => ("reading the walkthrough", None),
             McpRequestKind::OpenProject { .. } => ("opening a project", None),
+            McpRequestKind::CloseProject => ("closing a project", None),
             // we name the file once the focus lands, so a refused path never shows
             McpRequestKind::Focus { .. } => (FOCUS_ACTIVITY, None),
             McpRequestKind::GetPr { .. } => ("reading the pull request", None),

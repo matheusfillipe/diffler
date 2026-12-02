@@ -484,6 +484,10 @@ impl Workspace {
         }
         let response = match kind {
             McpRequestKind::OpenProject { path } => self.agent_open_project(&path),
+            McpRequestKind::CloseProject => match self.target_tab(&kind, project.as_deref()) {
+                Ok(index) => self.agent_close_project(index),
+                Err(err) => McpResponse::Error(err),
+            },
             McpRequestKind::Focus { .. } => match self.target_tab(&kind, project.as_deref()) {
                 Ok(index) => self.agent_focus_in(index, kind),
                 Err(err) => McpResponse::Error(err),
@@ -660,6 +664,31 @@ impl Workspace {
             }
             Err(err) => McpResponse::Error(err),
         }
+    }
+
+    fn agent_close_project(&mut self, index: usize) -> McpResponse {
+        if self.tabs.len() == 1 {
+            return McpResponse::Error(
+                "this is the human's only project, so it stays open".to_owned(),
+            );
+        }
+        let Some(app) = self.tabs.get(index).map(|tab| &tab.app) else {
+            return McpResponse::Error("no such project tab".to_owned());
+        };
+        if app.busy_typing() {
+            return McpResponse::Error(
+                "the human is writing in that project; close it once they finish".to_owned(),
+            );
+        }
+        let name = app.project_name();
+        let was_active = index == self.active;
+        self.remove_tab(index);
+        if was_active {
+            let focused = self.focused;
+            self.active_mut().handle(AppEvent::Focus(focused));
+        }
+        self.active_mut().info(format!("agent closed {name}"));
+        McpResponse::Ok
     }
 }
 
@@ -927,6 +956,45 @@ mod tests {
             .send_modify(|epoch| *epoch += 1);
         workspace.handle(WsEvent::Input(AppEvent::Tick));
         assert_eq!(*workspace.feedback_rx().borrow(), before + 1);
+    }
+
+    #[tokio::test]
+    async fn the_agent_closes_a_project_by_name_but_never_the_last_one() {
+        let (first, second) = (changed_repo(), changed_repo());
+        let (mut workspace, _rx) = workspace(&first);
+        workspace.open(&second.root).expect("second project");
+        let response = call(
+            &mut workspace,
+            Some(&second.root),
+            McpRequestKind::CloseProject,
+        );
+        assert!(matches!(response, McpResponse::Ok), "{response:?}");
+        assert_eq!(workspace.tabs.len(), 1);
+        assert_eq!(root(&workspace), canon(&first.root));
+        let response = call(
+            &mut workspace,
+            Some(&first.root),
+            McpRequestKind::CloseProject,
+        );
+        assert!(
+            matches!(response, McpResponse::Error(_)),
+            "the last tab stays"
+        );
+        assert_eq!(workspace.tabs.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn closing_the_humans_tab_brings_the_next_one_forward() {
+        let (first, second) = (changed_repo(), changed_repo());
+        let (mut workspace, _rx) = workspace(&first);
+        workspace.open(&second.root).expect("second project");
+        let response = call(
+            &mut workspace,
+            Some(&first.root),
+            McpRequestKind::CloseProject,
+        );
+        assert!(matches!(response, McpResponse::Ok), "{response:?}");
+        assert_eq!(root(&workspace), canon(&second.root));
     }
 
     #[tokio::test]
