@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use diffler_core::git::rehunk_file;
-use diffler_core::model::{FileDiff, FileStatus, Hunk};
+use diffler_core::model::{FileDiff, Hunk};
 
 use super::App;
 
@@ -51,23 +51,6 @@ impl App {
         else {
             return;
         };
-        // an added, deleted or untracked file has no hidden lines to reveal
-        let whole = self.diff.as_ref().is_some_and(|diff| {
-            diff.model_for_rows(&self.review).files.iter().any(|file| {
-                file.path == path
-                    && matches!(
-                        file.status,
-                        FileStatus::Added
-                            | FileStatus::Deleted
-                            | FileStatus::Untracked
-                            | FileStatus::Unchanged
-                    )
-            })
-        });
-        if whole {
-            self.info(format!("{path} already shows every line"));
-            return;
-        }
         let default = self.default_context();
         let current = self
             .diff
@@ -100,8 +83,13 @@ impl App {
         let changed = self
             .diff_file_mut(path)
             .is_some_and(|file| apply_context(file, context, algorithm, indent_heuristic));
-        if changed
-            && let Some(diff) = self.diff.as_mut()
+        if !changed {
+            self.info(format!(
+                "scroll to read all of {path}: it has no hidden lines"
+            ));
+            return;
+        }
+        if let Some(diff) = self.diff.as_mut()
             && let Some(positions) = positions
         {
             diff.rebuild_in_place(&self.review, positions);
@@ -195,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn plus_on_a_new_file_says_it_already_shows_whole() {
+    fn plus_on_a_new_file_says_it_has_no_hidden_lines() {
         let fixture = Fixture::new();
         fixture.write("a.txt", "one\n");
         fixture.commit_all("base");
@@ -205,7 +193,7 @@ mod tests {
         app.handle(key('+'));
         assert_eq!(
             app.message.as_ref().map(|m| m.text.as_str()),
-            Some("b.txt already shows every line")
+            Some("scroll to read all of b.txt: it has no hidden lines")
         );
     }
 

@@ -939,8 +939,17 @@ impl App {
     fn editor_at_diff_cursor(&mut self) {
         match self.diff_cursor_file_line() {
             Some((path, _)) if !self.review.repo_root.join(&path).exists() => {
+                let working = self
+                    .diff
+                    .as_ref()
+                    .is_some_and(|diff| diff.source == ReviewSource::WorkingTree);
+                let hint = if working {
+                    "restore it"
+                } else {
+                    "check out its change"
+                };
                 self.info(format!(
-                    "{path} is not in your working tree; check out its change to edit it"
+                    "{path} is not in your working tree; {hint} to edit it"
                 ));
             }
             Some((path, line)) => self.request_editor(&path, line),
