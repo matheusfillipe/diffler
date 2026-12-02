@@ -69,14 +69,19 @@ cycles back to it rather than to tree/review/kinds, which would list
 nothing. The layout
 lists a leading `Summary` row (`TreeNode::WalkthroughSummary`) only where
 the walkthrough has one, then one row per stop, no numbers and no group
-headers, its title with the file dimmed after it and a ` · N` count once
+headers, its title with the file dimmed after it (an anchored stop only)
+and a ` · N` count once
 its region holds more than one comment; the pane heading carries the
-walkthrough's name instead of `Files`. A stop is a slide: its region (the
-primary comment's anchored span) and every comment anchored inside it, the
-agent's and the human's. This layout always windows to the slide on screen
-and never falls back to the whole file: `DiffView::slide` names a
-`Slide::Stop`, a `Slide::AdHoc` holding a comment no slide's region covers,
-or `Slide::Summary`, the leading row's own slide. Reaching a comment by any
+walkthrough's name instead of `Files`. A stop is a slide: the stop's whole
+file, read like any diff (so `+`, `-` and `=` widen its context), with the
+cursor on its region (the primary comment's anchored span) and that span
+banded. A stop with no anchor is a text stop (`walkthrough::is_text_stop`):
+its slide is its own card alone, with no code, its card shows on its own
+slide only, it holds no notes (`notes_by_stop` skips it), and publishing
+refuses a note with no anchor on it (`NoteOnTextStop`)
+(`DiffView::slide_rows`). `DiffView::slide` names a `Slide::Stop`, a
+`Slide::AdHoc` holding a comment no slide's region covers, or
+`Slide::Summary`, the leading row's own slide. Reaching a comment by any
 route, the comments pane, `]`/`[`, `C`'s own selection, a search hit,
 enters its slide first (`enter_slide_for_comment`): the slide it is the
 primary of, else the slide whose region contains its line in the same
@@ -93,12 +98,8 @@ slides. Selecting a stop row seats the reader through the same `seat_on` a
 comment jump uses: the comment's file,
 the cursor on the first row of its span, the whole span banded in
 `blend(bg, accent, 25)` by `band_referenced`, the one helper the diff pane
-and the file view share. The pane shows that region and nothing else of the
-file: the rows the primary's `anchor.line..=anchor.line_end` cover, the
-hunk header they sit under, every comment anchored inside it, and the open
-composer. A primary with no line shows the cards alone; selecting the
-summary row (`seat_summary`) shows the same shape with no primary at all,
-its own card and no code rows, since nothing is anchored to it either.
+and the file view share. Selecting the summary row (`seat_summary`) shows
+its own card and no code rows, since nothing is anchored to it.
 `r` on a card answers that stop or note in its thread, which is how the
 human talks back; the summary carries no thread, so nothing answers it.
 An anchor is `path#symbol` (resolved through `ScopeIndex`, so it survives

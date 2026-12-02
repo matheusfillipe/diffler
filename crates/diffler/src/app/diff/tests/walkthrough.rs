@@ -275,19 +275,10 @@ fn cycling_into_and_out_of_the_walkthrough_toggles_its_stop_cards() {
         stop_card_rows(&app) > 0,
         "the walkthrough shows its stop card once cycled in"
     );
-    let windowed = line_rows(&app);
-    assert!(
-        shown_line_numbers(&app).iter().all(|no| *no <= 3),
-        "and only the current stop's own span"
-    );
 
     app.handle(key('t'));
     assert_eq!(layout_of(&app), crate::config::FileLayout::Tree);
     app.diff.as_mut().unwrap().ensure_rows(&app.review);
-    assert!(
-        line_rows(&app) > windowed,
-        "leaving the walkthrough shows the whole file again"
-    );
     assert!(
         app.diff.as_ref().expect("diff view").referenced.is_none(),
         "leaving the walkthrough drops the span band too"
@@ -485,7 +476,7 @@ fn selecting_a_comment_from_the_pane_enters_the_slide_that_holds_it() {
 
     assert_eq!(tree_cursor(&app), 2, "the sidebar follows to that stop");
     assert_eq!(selected_path(&app), "src/lib.rs");
-    assert_eq!(shown_line_numbers(&app), [1, 2, 3], "the stop's own region");
+    assert_eq!(shown_line_numbers(&app), [1, 2, 3], "the stop's file");
     assert_eq!(
         shown_comment_ids(&app),
         vec![human, "stop-2".to_owned()],
@@ -512,8 +503,7 @@ fn a_comment_outside_every_region_opens_as_its_own_slide() {
 }
 
 /// A comment on a deleted line anchors old-side, so reaching it through
-/// the comments pane windows the deleted row and its hunk header in along
-/// with the card.
+/// the comments pane bands the deleted row it covers.
 #[test]
 fn a_comment_on_a_deleted_line_bands_the_deleted_row_and_its_hunk() {
     let fixture = two_hunk_fixture();
@@ -555,7 +545,7 @@ fn a_comment_on_a_deleted_line_bands_the_deleted_row_and_its_hunk() {
         shown
             .iter()
             .any(|row| matches!(row, DiffRow::Hunk { hunk: 0, .. })),
-        "the deleted row's hunk header must be windowed in: {shown:?}"
+        "the deleted row's hunk header shows: {shown:?}"
     );
     assert!(
         shown.iter().any(|row| matches!(
@@ -566,7 +556,19 @@ fn a_comment_on_a_deleted_line_bands_the_deleted_row_and_its_hunk() {
                 ..
             }
         )),
-        "the deleted row itself must be windowed in, not only the card: {shown:?}"
+        "the deleted row shows with the card: {shown:?}"
+    );
+    let (start, end) = diff.referenced.expect("the comment's span is banded");
+    assert!(
+        (start..=end).any(|row| matches!(
+            shown.get(row),
+            Some(DiffRow::Line {
+                hunk: 0,
+                line: 0,
+                ..
+            })
+        )),
+        "the band covers the deleted row: {shown:?}"
     );
 }
 
@@ -580,18 +582,17 @@ fn stepping_past_a_slides_last_comment_enters_the_next_slide() {
     app.handle(key('C'));
     select_comment(&mut app, &human);
     assert_eq!(tree_cursor(&app), 1, "the second stop holds it");
-    assert_eq!(
-        shown_comment_ids(&app),
-        vec!["stop-1".to_owned(), human],
-        "that slide holds both"
+    let shown = shown_comment_ids(&app);
+    assert!(
+        shown.contains(&"stop-1".to_owned()) && shown.contains(&human),
+        "that file shows both: {shown:?}"
     );
 
     app.handle(key('}'));
 
     assert_eq!(tree_cursor(&app), 2, "the walk moved on to the next stop");
     assert_eq!(selected_path(&app), "src/lib.rs");
-    assert_eq!(shown_line_numbers(&app), [1, 2, 3]);
-    assert_eq!(shown_comment_ids(&app), vec!["stop-2".to_owned()]);
+    assert!(shown_comment_ids(&app).contains(&"stop-2".to_owned()));
 }
 
 /// New-side line numbers of every `DiffRow::Line` the pane currently
@@ -617,30 +618,33 @@ fn shown_line_numbers(app: &App) -> Vec<u32> {
         .collect()
 }
 
-/// A stop anchored deep in a large file windows the pane to exactly the
-/// span the agent pointed at, its hunk header and its card.
+/// A stop anchored deep in a large file shows that file the way any diff
+/// does, with the cursor on the anchored line, so `+` and `-` widen it.
 #[test]
-fn a_stops_window_is_its_anchored_rows_its_hunk_header_and_its_card() {
+fn a_stop_shows_its_whole_file_with_the_cursor_on_its_anchor() {
     let fixture = big_file_fixture();
     let app = walkthrough_app_with(
         &fixture,
         &[("The change", Some("big.txt:100"), "why line 100 changed")],
     );
-    assert_eq!(
-        shown_line_numbers(&app),
-        [100],
-        "the anchored line and no context around it"
-    );
-    assert!(
-        rows(&app)
-            .iter()
-            .any(|row| matches!(row, DiffRow::Hunk { .. })),
-        "the hunk header it sits under stays"
-    );
+    let shown = shown_line_numbers(&app);
+    assert!(shown.contains(&100) && shown.len() > 1, "{shown:?}");
+    let diff = app.diff.as_ref().expect("diff view");
+    let model = diff.model(&app.review);
+    let under_cursor = match diff.rows().get(diff.cursor) {
+        Some(DiffRow::Line { file, hunk, line }) => model
+            .files
+            .get(*file)
+            .and_then(|file| file.hunks.get(*hunk))
+            .and_then(|hunk| hunk.lines.get(*line))
+            .and_then(|line| line.new_no),
+        _ => None,
+    };
+    assert_eq!(under_cursor, Some(100));
     assert!(stop_card_rows(&app) > 0, "the card still draws");
 }
 
-/// The window shows a wide span whole, with no row budget.
+/// A wide span shows whole.
 #[test]
 fn a_wide_span_shows_every_row_it_covers() {
     let fixture = huge_span_fixture();
@@ -648,48 +652,19 @@ fn a_wide_span_shows_every_row_it_covers() {
         &fixture,
         &[("The rewrite", Some("big.txt:51-120"), "why 70 lines moved")],
     );
-    assert_eq!(shown_line_numbers(&app).len(), 70);
+    let shown = shown_line_numbers(&app);
+    assert!((51..=120).all(|no| shown.contains(&no)), "{shown:?}");
 }
 
-/// A stop whose anchor names a file but resolves to no span (here, a bare
-/// path) shows only its card.
+/// A stop on a bare path shows that whole file.
 #[test]
-fn an_anchor_with_no_span_shows_only_its_card() {
+fn a_stop_on_a_whole_file_shows_its_code() {
     let fixture = standard_fixture();
     let app = walkthrough_app_with(
         &fixture,
         &[("Whole file", Some("todo.md"), "look at the whole file")],
     );
-    assert!(
-        rows(&app)
-            .iter()
-            .all(|row| matches!(row, DiffRow::Comment { .. })),
-        "no hunks at all: {:?}",
-        rows(&app)
-    );
-}
-
-/// Cycling `t` out of the walkthrough drops the window: the file reads
-/// whole again, the way any other layout shows it.
-#[test]
-fn cycling_out_of_the_walkthrough_restores_the_full_file_rows() {
-    let fixture = huge_span_fixture();
-    let mut app = walkthrough_app_with(
-        &fixture,
-        &[("The rewrite", Some("big.txt:51-120"), "why 70 lines moved")],
-    );
-    let windowed = shown_line_numbers(&app).len();
-    app.handle(key('t'));
-    app.diff.as_mut().unwrap().ensure_rows(&app.review);
-    assert_eq!(
-        layout_of(&app),
-        crate::config::FileLayout::Tree,
-        "left the walkthrough"
-    );
-    assert!(
-        shown_line_numbers(&app).len() > windowed,
-        "the whole hunk shows again, not just the window"
-    );
+    assert!(line_rows(&app) > 0, "{:?}", rows(&app));
 }
 
 /// `<c-n>` means "the next thing the sidebar lists", which in this layout

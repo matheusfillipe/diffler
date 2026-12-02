@@ -592,10 +592,13 @@ impl App {
             self.info("comment file is not in this diff");
             return false;
         };
-        let span = session
+        let Some((span, on_old_side)) = session
             .comments
             .get(comment_index)
-            .and_then(|comment| comment.anchor.span());
+            .map(|comment| (comment.anchor.span(), comment.anchor.on_old_side))
+        else {
+            return false;
+        };
         let review = &self.review;
         let Some(diff) = self.diff.as_mut() else {
             return false;
@@ -608,7 +611,7 @@ impl App {
         // we band the lines the comment covers, since the cursor sits on its
         // card
         diff.referenced =
-            span.and_then(|(line, end)| diff.span_rows(review, file_index, line, end));
+            span.and_then(|span| diff.span_rows(review, file_index, span, on_old_side));
         seated
     }
 }

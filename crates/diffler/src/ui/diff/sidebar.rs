@@ -176,10 +176,13 @@ fn sidebar_stop_line(
     if session.is_stop_seen(&stop.id) {
         spans.push(Span::styled(" ✓".to_owned(), dim));
     }
-    spans.push(Span::styled(
-        format!("  {}", base_name(&stop.anchor.file)),
-        dim,
-    ));
+    // a text stop has no code, so we hide the file we park it on
+    if !crate::app::walkthrough::is_text_stop(stop) {
+        spans.push(Span::styled(
+            format!("  {}", base_name(&stop.anchor.file)),
+            dim,
+        ));
+    }
     if held > 1 {
         spans.push(Span::styled(format!(" · {held}"), dim));
     }

@@ -684,7 +684,7 @@ flowchart LR
     }
 
     #[test]
-    fn a_stop_in_a_large_file_windows_to_its_span() {
+    fn a_stop_in_a_large_file_opens_on_its_span() {
         let fixture = crate::test_support::big_file_fixture();
         let mut app = walkthrough_app(
             &fixture,
@@ -693,94 +693,22 @@ flowchart LR
         insta::assert_snapshot!(render(&mut app).backend());
     }
 
-    /// A slide shows only its region, so banding it would paint every code row.
+    /// A stop opens its whole file, so we band the span it points at.
     #[test]
-    fn a_slide_never_bands_its_whole_region_while_a_file_layout_bands_a_span() {
+    fn a_stop_bands_its_span_in_its_whole_file() {
         let fixture = standard_fixture();
         let mut app = walkthrough_app(
             &fixture,
             &[("The answer", Some("src/lib.rs#answer"), "why 42")],
         );
-        let band = crate::theme::blend(app.theme.bg, app.theme.accent, 25);
-        let banded = |app: &mut App| {
-            let terminal = render(app);
-            let buffer = terminal.backend().buffer();
-            (0..buffer.area.height)
-                .filter(|&y| {
-                    let cell = &buffer[(buffer.area.width / 2, y)];
-                    cell.style().bg == Some(band)
-                })
-                .count()
-        };
-        assert!(
-            app.diff.as_ref().expect("diff view").referenced.is_none(),
-            "a slide bands nothing: it already shows the stop's region"
-        );
-        assert_eq!(banded(&mut app), 0, "so no row is banded");
-
-        let source = app.active_review_source();
-        let note = app
-            .review
-            .session_for_mut(&source)
-            .add_comment(
-                diffler_core::session::Anchor {
-                    file: "src/lib.rs".to_owned(),
-                    line: Some(2),
-                    line_end: Some(3),
-                    on_old_side: false,
-                    line_text: None,
-                    on_file: false,
-                },
-                "agent",
-                "two lines inside the region",
-            )
-            .id
-            .clone();
-        {
-            let diff = app.diff.as_mut().expect("diff view");
-            diff.layout = crate::config::FileLayout::Tree;
-            diff.slide = None;
-            diff.invalidate();
-        }
-        app.focus_comment(&note);
-        assert!(
-            banded(&mut app) >= 1,
-            "outside the slide the file is all on screen, so the jumped-to span is banded"
-        );
-    }
-
-    /// The card's rows shift the code, so a band keyed on row numbers would colour the whole slide.
-    #[test]
-    fn a_comment_added_inside_a_slide_leaves_it_unbanded() {
-        let fixture = standard_fixture();
-        let mut app = walkthrough_app(
-            &fixture,
-            &[("The answer", Some("src/lib.rs#answer"), "why 42")],
-        );
-        let band = crate::theme::blend(app.theme.bg, app.theme.accent, 25);
-
-        let source = app.active_review_source();
-        app.review.session_for_mut(&source).add_comment(
-            diffler_core::session::Anchor {
-                file: "src/lib.rs".to_owned(),
-                line: Some(2),
-                line_end: None,
-                on_old_side: false,
-                line_text: None,
-                on_file: false,
-            },
-            "reviewer",
-            "why not 41?",
-        );
-        app.diff.as_mut().expect("diff view").invalidate();
         app.seat_stop(0);
-
+        let band = crate::theme::blend(app.theme.bg, app.theme.accent, 25);
         let terminal = render(&mut app);
         let buffer = terminal.backend().buffer();
         let banded = (0..buffer.area.height)
             .filter(|&y| buffer[(buffer.area.width / 2, y)].style().bg == Some(band))
             .count();
-        assert_eq!(banded, 0, "the slide stays plain with a comment in it");
+        assert!(banded >= 1, "the stop's span is banded");
     }
 
     #[test]

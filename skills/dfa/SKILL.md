@@ -38,6 +38,10 @@ this review when `$ARGUMENTS` is empty:
    it will say, and no closing stop that repeats them: the title is the
    overview, and a map of the whole change belongs in the summary below, not
    a stop.
+   A stop opens its file's whole diff with the reader's cursor on its span.
+   A stop with no anchor is a text stop: the reader sees its text alone,
+   between the stops around it. Use one only for context that points at no
+   code, and write all of its text in its body.
 4. Add a diagram when a shape beats a paragraph, in the kind that fits what
    you are showing. Several fences in one body are fine, and a note can carry
    one of its own when a different part of the region needs its own diagram.

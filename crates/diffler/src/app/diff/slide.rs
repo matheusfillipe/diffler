@@ -1,5 +1,5 @@
-//! The walkthrough layout's own view: which slide the pane windows to, and
-//! the row-narrowing that gets it there.
+//! The walkthrough layout's own view: which slide is on screen, and the
+//! rows it shows.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -9,14 +9,16 @@ use diffler_core::session::Session;
 use diffler_core::walkthrough::Walkthrough;
 
 use crate::app::composer::card_budget;
-use crate::app::walkthrough::{CachedBody, blocks, body_hash, has_figure, summary_figure_key};
+use crate::app::walkthrough::{
+    CachedBody, blocks, body_hash, has_figure, is_text_stop, slide_comments, summary_figure_key,
+};
 
 use super::{DiffRow, DiffView, RowCopy, blocks_of, summary_display};
 
-/// What the walkthrough layout windows the pane to.
+/// The slide the walkthrough layout shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Slide {
-    /// A stop's own region, by index into the walkthrough's `stops`.
+    /// A stop's slide, by index into the walkthrough's `stops`.
     Stop(usize),
     /// A comment outside every stop's region, shown as a slide of its own.
     AdHoc(String),
@@ -160,11 +162,11 @@ impl DiffView {
         }
     }
 
-    /// Narrow the raw rows down to the slide on screen: the summary card, or
-    /// the primary comment's region.
-    pub(super) fn window_slide(
+    /// The slide on screen: the summary card, a text stop's own card, or
+    /// else the stop's whole file, read like any diff, with every text stop's
+    /// card left out.
+    pub(super) fn slide_rows(
         &self,
-        model: &DiffModel,
         session: &Session,
         rows: Vec<DiffRow>,
         copy: Vec<RowCopy>,
@@ -175,10 +177,22 @@ impl DiffView {
         if matches!(self.slide, Some(Slide::Summary)) {
             return self.summary_rows(session);
         }
-        let Some(primary) = self.slide_primary(session) else {
-            return (Vec::new(), Vec::new());
+        let text_stop = |index: usize| session.comments.get(index).is_some_and(is_text_stop);
+        let on_text_stop = match &self.slide {
+            Some(Slide::Stop(_)) | None => self
+                .slide_primary(session)
+                .filter(|primary| text_stop(*primary)),
+            Some(Slide::AdHoc(_) | Slide::Summary) => None,
         };
-        Self::slide_rows(model, session, self.selected, primary, rows, copy)
+        if let Some(primary) = on_text_stop {
+            return Self::text_stop_rows(session, primary, rows, copy);
+        }
+        rows.into_iter()
+            .zip(copy)
+            .filter(
+                |(row, _)| !matches!(row, DiffRow::Comment { comment, .. } if text_stop(*comment)),
+            )
+            .unzip()
     }
 
     /// The walkthrough's own summary as the slide on screen: one card and no
@@ -206,72 +220,22 @@ impl DiffView {
         (rows, copy)
     }
 
-    /// Narrow `rows` (already built for `file_index`) down to `primary`'s
-    /// slide: the lines its span covers, the hunk headers they sit under,
-    /// every comment the region holds, and the open composer. A primary with
-    /// no line shows the cards alone. `copy` is filtered by the same mask as
-    /// `rows`.
-    fn slide_rows(
-        model: &DiffModel,
+    /// A text stop's slide: its own card and the open composer, with none of
+    /// the file's code.
+    fn text_stop_rows(
         session: &Session,
-        file_index: usize,
         primary: usize,
         rows: Vec<DiffRow>,
         copy: Vec<RowCopy>,
     ) -> (Vec<DiffRow>, Vec<RowCopy>) {
-        let held: HashSet<usize> = crate::app::walkthrough::slide_comments(session, primary)
-            .into_iter()
-            .collect();
-        let anchor = session.comments.get(primary).map(|c| &c.anchor);
-        let span = anchor.and_then(diffler_core::session::Anchor::span);
-        let on_old_side = anchor.is_some_and(|anchor| anchor.on_old_side);
-        let file = model
-            .files
-            .get(file_index)
-            .filter(|file| anchor.is_some_and(|anchor| anchor.file == file.path) && span.is_some());
-
-        let mut keep = vec![false; rows.len()];
-        let mark = |keep: &mut [bool], index: usize| {
-            if let Some(slot) = keep.get_mut(index) {
-                *slot = true;
-            }
-        };
-        let mut kept_hunks = HashSet::new();
-        for (index, row) in rows.iter().enumerate() {
-            match row {
-                DiffRow::Line { hunk, line, .. } => {
-                    let inside = span.is_some_and(|(start, end)| {
-                        file.and_then(|file| file.hunks.get(*hunk))
-                            .and_then(|h| h.lines.get(*line))
-                            .and_then(|dl| dl.number_on(on_old_side))
-                            .is_some_and(|no| start <= no && no <= end)
-                    });
-                    if inside {
-                        mark(&mut keep, index);
-                        kept_hunks.insert(*hunk);
-                    }
-                }
-                DiffRow::Comment { comment, .. } if held.contains(comment) => {
-                    mark(&mut keep, index);
-                }
-                DiffRow::Composer { .. } => mark(&mut keep, index),
-                DiffRow::Comment { .. }
-                | DiffRow::Hunk { .. }
-                | DiffRow::Summary { .. }
-                | DiffRow::Fold { .. } => {}
-            }
-        }
-        for (index, row) in rows.iter().enumerate() {
-            if let DiffRow::Hunk { hunk, .. } = row
-                && kept_hunks.contains(hunk)
-            {
-                mark(&mut keep, index);
-            }
-        }
+        let held: HashSet<usize> = slide_comments(session, primary).into_iter().collect();
         rows.into_iter()
             .zip(copy)
-            .zip(keep)
-            .filter_map(|(pair, kept)| kept.then_some(pair))
+            .filter(|(row, _)| match row {
+                DiffRow::Comment { comment, .. } => held.contains(comment),
+                DiffRow::Composer { .. } => true,
+                _ => false,
+            })
             .unzip()
     }
 }

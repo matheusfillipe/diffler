@@ -672,7 +672,7 @@ pub struct StopParams {
     pub title: String,
     /// `path#symbol` where a symbol exists, `path:start-end` where none does,
     /// `path:line` for one line, a bare `path` for a whole file, or omit for
-    /// a stop with no anchor.
+    /// a text stop the reader sees on its own, with no code.
     pub anchor: Option<String>,
     /// Markdown: two or three short bullets on what we chose and why, in full
     /// sentences, every identifier in backticks, plain verbs for code (raise,

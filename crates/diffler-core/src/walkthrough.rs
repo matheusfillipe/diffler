@@ -41,7 +41,8 @@ pub struct Walkthrough {
 impl Walkthrough {
     /// The note ids of each stop, in stop order. A note is a titleless comment
     /// with an `anchor_ref` inside a stop's region; it goes to the first stop
-    /// that holds it.
+    /// that holds it. A stop with no `anchor_ref` has no region, so it holds
+    /// none.
     pub fn notes_by_stop(&self, comments: &[Comment]) -> Vec<Vec<String>> {
         let mut groups: Vec<Vec<String>> = self.stops.iter().map(|_| Vec::new()).collect();
         for comment in comments {
@@ -55,7 +56,9 @@ impl Walkthrough {
                 comments
                     .iter()
                     .find(|c| c.id == *stop_id)
-                    .is_some_and(|stop| region_contains(&stop.anchor, &comment.anchor))
+                    .is_some_and(|stop| {
+                        stop.anchor_ref.is_some() && region_contains(&stop.anchor, &comment.anchor)
+                    })
             });
             if let Some(group) = region.and_then(|index| groups.get_mut(index)) {
                 group.push(comment.id.clone());
@@ -94,6 +97,8 @@ pub enum ReceiptCode {
     /// No stop names a file and the diff is empty.
     NothingToAnchor,
     NoteOutsideStop,
+    /// A stop with no anchor carries a note with no anchor either.
+    NoteOnTextStop,
     DuplicateId,
 }
 
@@ -109,6 +114,7 @@ impl ReceiptCode {
             Self::AnchorFileMissing => "anchor_file_missing",
             Self::NothingToAnchor => "nothing_to_anchor",
             Self::NoteOutsideStop => "note_outside_stop",
+            Self::NoteOnTextStop => "note_on_text_stop",
             Self::DuplicateId => "duplicate_id",
         }
     }
@@ -240,6 +246,7 @@ mod tests {
             ReceiptCode::AnchorFileMissing,
             ReceiptCode::NothingToAnchor,
             ReceiptCode::NoteOutsideStop,
+            ReceiptCode::NoteOnTextStop,
             ReceiptCode::DuplicateId,
         ] {
             let wire = serde_json::to_value(code).expect("a unit enum always serializes");

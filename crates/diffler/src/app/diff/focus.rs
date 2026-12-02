@@ -484,7 +484,7 @@ impl App {
             self.open_file(file, span, false);
             return FocusView::File;
         }
-        diff.referenced = diff.span_rows(review, index, line, end);
+        diff.referenced = diff.span_rows(review, index, (line, end), deleted);
         FocusView::Diff
     }
 }

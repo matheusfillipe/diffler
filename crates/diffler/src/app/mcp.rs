@@ -1118,6 +1118,16 @@ fn stop_and_note_refusals(
             });
         }
         let Some(note_anchor) = note.anchor.as_deref() else {
+            if stop.anchor.is_none() {
+                receipts.push(Receipt {
+                    stop: Some(index),
+                    code: ReceiptCode::NoteOnTextStop,
+                    detail: format!(
+                        "note {at}: a stop with no anchor has no code to hang it on; \
+                         write it into the stop's body and republish"
+                    ),
+                });
+            }
             continue;
         };
         let note_path = Target::parse(note_anchor).path().to_owned();
@@ -2259,6 +2269,56 @@ mod tests {
         let walkthrough = status.walkthroughs.first().expect("a walkthrough");
         assert_eq!(walkthrough.stops, 3);
         assert_eq!(walkthrough.title, "tour");
+    }
+
+    #[test]
+    fn a_text_stop_refuses_an_unanchored_note_and_each_text_stop_stands_alone() {
+        let (_fixture, mut app, _id) = app_with_comment();
+        let refused = app.handle_mcp(McpRequestKind::PublishWalkthrough {
+            id: None,
+            title: "tour".to_owned(),
+            stops: vec![stop_with_notes(
+                "Context",
+                None,
+                "why",
+                vec![note(None, "and also")],
+            )],
+            skipped: None,
+            summary: None,
+        });
+        assert!(
+            matches!(&refused, McpResponse::Error(err) if err.contains("note_on_text_stop")),
+            "{refused:?}"
+        );
+
+        let response = app.handle_mcp(McpRequestKind::PublishWalkthrough {
+            id: None,
+            title: "tour".to_owned(),
+            stops: vec![
+                stop("Context", None, "why"),
+                stop("More context", None, "then this"),
+                stop("The answer", Some("src/lib.rs#answer"), "why 42"),
+            ],
+            skipped: None,
+            summary: None,
+        });
+        let McpResponse::WalkthroughPublished(published) = response else {
+            panic!("expected a published walkthrough: {response:?}");
+        };
+        let session = walkthrough_session(&mut app, &published.id);
+        let stops = &session.walkthrough.as_ref().expect("walkthrough").stops;
+        for stop_id in stops.iter().take(2) {
+            let index = session
+                .comments
+                .iter()
+                .position(|comment| comment.id == *stop_id)
+                .expect("stop comment");
+            assert_eq!(
+                crate::app::walkthrough::slide_comments(session, index),
+                [index],
+                "a text stop holds only itself"
+            );
+        }
     }
 
     #[test]

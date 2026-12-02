@@ -256,8 +256,7 @@ pub(crate) fn two_hunk_fixture() -> Fixture {
     fixture
 }
 
-/// A 200-line file with line 100 changed, so a stop's window has bounded
-/// context on both sides.
+/// A 200-line file with line 100 changed deep inside it.
 pub(crate) fn big_file_fixture() -> Fixture {
     let fixture = Fixture::new();
     let lines: Vec<String> = (1..=200).map(|i| format!("line {i}")).collect();
@@ -269,7 +268,7 @@ pub(crate) fn big_file_fixture() -> Fixture {
     fixture
 }
 
-/// Lines 51-120 rewritten, so a stop spanning them exceeds a window's row budget.
+/// Lines 51-120 rewritten, so one stop spans 70 lines.
 pub(crate) fn huge_span_fixture() -> Fixture {
     let fixture = Fixture::new();
     let lines: Vec<String> = (1..=200).map(|i| format!("line {i}")).collect();

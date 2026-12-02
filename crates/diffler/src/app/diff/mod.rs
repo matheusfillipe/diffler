@@ -119,8 +119,7 @@ pub struct DiffView {
     pub cursor: usize,
     /// Rows a walkthrough stop's anchor covers, banded in the pane.
     pub(crate) referenced: Option<(usize, usize)>,
-    /// The slide the walkthrough layout is windowed to; `None` means the
-    /// first stop.
+    /// The slide the walkthrough layout shows; `None` means the first stop.
     pub(crate) slide: Option<Slide>,
     /// Id and time of this source's walkthrough as the open rows were built
     /// for it, so we notice an agent revising it while it is open.
@@ -511,7 +510,7 @@ impl DiffView {
             self.card_views(),
         );
         let (rows, copy) = if self.layout == FileLayout::Walkthrough {
-            self.window_slide(model, session, rows, copy)
+            self.slide_rows(session, rows, copy)
         } else {
             (rows, copy)
         };
@@ -663,8 +662,8 @@ impl DiffView {
         &self,
         review: &Review,
         file_index: usize,
-        line: u32,
-        end: u32,
+        (line, end): (u32, u32),
+        on_old_side: bool,
     ) -> Option<(usize, usize)> {
         let model = self.model_for_rows(review);
         let hunks = &model.files.get(file_index)?.hunks;
@@ -675,7 +674,7 @@ impl DiffView {
             hunks
                 .get(hunk)
                 .and_then(|hunk| hunk.lines.get(at))
-                .and_then(|diff_line| diff_line.new_no)
+                .and_then(|diff_line| diff_line.number_on(on_old_side))
                 .is_some_and(|no| line <= no && no <= end)
         };
         let first = self.rows.iter().position(covered)?;

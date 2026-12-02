@@ -1,22 +1,22 @@
 ---
-source: crates/diffler/src/ui/diff.rs
+source: crates/diffler/src/ui/diff/cards.rs
 expression: render(&mut app).backend()
 ---
 " c add comment · r reply · m mark viewed · C see comment list · ? help                                                  "
 " How the answer moved (1)        Diff                                                                                   "
 "▌The change  big.txt             modified  big.txt · 1 comment                                               +1 -1 █████"
 "                                 @@ -97,7 +97,7 @@ line 96                                                              "
+"                                   97   97 line 97                                                                      "
+"                                   98   98 line 98                                                                      "
+"                                   99   99 line 99                                                                      "
+"                                ▌ 100      line 100                                                                     "
 "                                ▌      100 line 100 edited                                                              "
 "                                  ▌ The change  agent · open                                                            "
 "                                  ▌ why line 100 changed                                                                "
 "                                  ▌                                                                                     "
-"                                                                                                                        "
-"                                                                                                                        "
-"                                                                                                                        "
-"                                                                                                                        "
-"                                                                                                                        "
-"                                                                                                                        "
-"                                                                                                                        "
+"                                  101  101 line 101                                                                     "
+"                                  102  102 line 102                                                                     "
+"                                  103  103 line 103                                                                     "
 "                                                                                                                        "
 "                                                                                                                        "
 "                                                                                                                        "

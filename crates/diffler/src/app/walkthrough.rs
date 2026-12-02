@@ -262,14 +262,24 @@ fn figure_anchor_targets(figure: &FigureBlock) -> HashMap<NodeId, (String, u32, 
         .collect()
 }
 
+/// A stop the agent left unanchored: text the reader meets between stops,
+/// with no code. Only a stop carries a title.
+pub(crate) fn is_text_stop(comment: &Comment) -> bool {
+    comment.title.is_some() && comment.anchor_ref.is_none()
+}
+
 /// The comments one slide holds, in reading order: its primary and everything
 /// anchored inside the region that primary covers. A primary with no line
 /// holds the other file-level cards of its file, since the pane draws them in
-/// the same place.
+/// the same place. A text stop holds only itself and belongs to no other slide.
 pub fn slide_comments(session: &Session, primary: usize) -> Vec<usize> {
-    let Some(anchor) = session.comments.get(primary).map(|c| &c.anchor) else {
+    let Some(primary_comment) = session.comments.get(primary) else {
         return Vec::new();
     };
+    if is_text_stop(primary_comment) {
+        return vec![primary];
+    }
+    let anchor = &primary_comment.anchor;
     let span = anchor.span();
     let mut held: Vec<usize> = session
         .comments
@@ -279,7 +289,8 @@ pub fn slide_comments(session: &Session, primary: usize) -> Vec<usize> {
             if *index == primary {
                 return true;
             }
-            if comment.anchor.file != anchor.file
+            if is_text_stop(comment)
+                || comment.anchor.file != anchor.file
                 || comment.anchor.on_old_side != anchor.on_old_side
             {
                 return false;
@@ -306,8 +317,7 @@ pub fn slide_comments(session: &Session, primary: usize) -> Vec<usize> {
 }
 
 /// One `FileDiff` for a stop or note anchored at a file the diff itself does
-/// not carry: a single hunk of context lines the walkthrough layout can
-/// window to.
+/// not carry: a single hunk of context lines the walkthrough layout shows.
 fn context_file_diff(path: &str, content: &str) -> FileDiff {
     let lines: Vec<DiffLine> = content
         .lines()
@@ -1399,8 +1409,8 @@ flowchart LR
         }
     }
 
-    /// Resolution that finishes while the reader is on a stop shows its span
-    /// at once.
+    /// Resolution that finishes while the reader is on a stop seats the
+    /// cursor on its span at once.
     #[test]
     fn anchors_landing_seat_the_stop_the_reader_already_stands_on() {
         let fixture = standard_fixture();
@@ -1413,36 +1423,25 @@ flowchart LR
             &[("The answer", Some("src/lib.rs#answer"), "why 42")],
         );
         app.open_walkthrough_diff("w1");
-        assert!(
-            app.diff
-                .as_ref()
-                .expect("diff view")
-                .rows()
-                .iter()
-                .all(|row| !matches!(row, crate::app::DiffRow::Line { .. })),
-            "nothing seats before the files are read"
-        );
 
         resolve(&mut app);
 
         let diff = app.diff.as_ref().expect("diff view");
         let model = diff.model(&app.review);
-        let lines: Vec<u32> = (0..diff.rows().len())
-            .filter_map(|row| match diff.rows().get(row) {
-                Some(crate::app::DiffRow::Line { file, hunk, line }) => {
-                    model
-                        .files
-                        .get(*file)?
-                        .hunks
-                        .get(*hunk)?
-                        .lines
-                        .get(*line)?
-                        .new_no
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(lines, [1, 2, 3], "the windowed rows carry the whole span");
+        let under_cursor = match diff.rows().get(diff.cursor) {
+            Some(crate::app::DiffRow::Line { file, hunk, line }) => model
+                .files
+                .get(*file)
+                .and_then(|file| file.hunks.get(*hunk))
+                .and_then(|hunk| hunk.lines.get(*line))
+                .and_then(|line| line.new_no),
+            _ => None,
+        };
+        assert_eq!(
+            under_cursor,
+            Some(1),
+            "the cursor sits on the span's first line"
+        );
     }
 
     /// A body's figures are parsed once and kept; a rewritten body drops the
@@ -1602,6 +1601,10 @@ flowchart LR
         );
 
         assert!(app.delete_comment_by_id(&human));
+        app.diff
+            .as_mut()
+            .expect("diff view")
+            .ensure_rows(&app.review);
 
         assert_eq!(
             app.diff.as_ref().expect("diff view").slide,

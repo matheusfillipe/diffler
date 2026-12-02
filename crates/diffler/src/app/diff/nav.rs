@@ -603,10 +603,10 @@ impl App {
     }
 
     /// Selecting a stop puts the reader where the agent pointed: the comment's
-    /// file, the cursor on the first row of its span. A stop whose file this
-    /// diff does not carry leaves the pane alone. The window is keyed off the
-    /// tree cursor, so we rebuild here even when two stops share a file and
-    /// `select` would skip the rebuild.
+    /// file, the cursor on the first row of its span, the span banded. A stop
+    /// whose file this diff does not carry leaves the pane alone. A text stop
+    /// shows only its card, so we rebuild here even when two stops share a
+    /// file and `select` would skip the rebuild.
     pub(crate) fn seat_stop(&mut self, index: usize) {
         let review = &self.review;
         let Some(diff) = self.diff.as_mut() else {
@@ -660,9 +660,15 @@ impl App {
                 .and_then(|dl| dl.new_no)
                 .is_some_and(|no| line <= no && no <= end)
         };
-        // a slide shows only the stop's region, so banding it would colour
-        // every code row and read as a selection
-        diff.seat_on(review, file, covered);
+        diff.referenced = diff.seat_on(review, file, covered);
+        // a span outside every hunk has no rows here, so we seat on its card
+        if diff.referenced.is_none() {
+            diff.seat_on(
+                review,
+                file,
+                |row| matches!(row, DiffRow::Comment { comment: c, line: 0, .. } if *c == comment),
+            );
+        }
     }
 
     /// Selecting the leading summary row: the walkthrough's own summary, one
