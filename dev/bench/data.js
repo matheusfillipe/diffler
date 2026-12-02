@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796219607636,
+  "lastUpdate": 1796226646282,
   "repoUrl": "https://github.com/matheusfillipe/diffler",
   "entries": {
     "Benchmark": [
@@ -23327,6 +23327,102 @@ window.BENCHMARK_DATA = {
             "name": "scope_index/20000",
             "value": 74168895,
             "range": "± 1088342",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "matheusfillipeag@gmail.com",
+            "name": "Matheus Fillipe",
+            "username": "matheusfillipe"
+          },
+          "committer": {
+            "email": "matheusfillipeag@gmail.com",
+            "name": "Matheus Fillipe",
+            "username": "matheusfillipe"
+          },
+          "distinct": true,
+          "id": "7007e60fcb2f854f2fda6450b14a2c3f93c506f3",
+          "message": "fix: report context keys from the re-diff and name the right fix for a missing file",
+          "timestamp": "2026-12-02T16:47:11+01:00",
+          "tree_id": "69c31fe2d04900efb3c05e22222db5ab118a94dd",
+          "url": "https://github.com/matheusfillipe/diffler/commit/7007e60fcb2f854f2fda6450b14a2c3f93c506f3"
+        },
+        "date": 1796226645189,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "syndiff_emphasis/1000",
+            "value": 4870443,
+            "range": "± 68842",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/1000",
+            "value": 14717,
+            "range": "± 140",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/1000",
+            "value": 3548262,
+            "range": "± 45758",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/1000",
+            "value": 2796478,
+            "range": "± 26814",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "syndiff_emphasis/5000",
+            "value": 28817210,
+            "range": "± 657069",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/5000",
+            "value": 73734,
+            "range": "± 514",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/5000",
+            "value": 17857613,
+            "range": "± 218955",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/5000",
+            "value": 14249285,
+            "range": "± 214022",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "syndiff_emphasis/20000",
+            "value": 129687035,
+            "range": "± 1914990",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/20000",
+            "value": 299099,
+            "range": "± 2325",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/20000",
+            "value": 76890810,
+            "range": "± 936957",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/20000",
+            "value": 62484981,
+            "range": "± 20913204",
             "unit": "ns/iter"
           }
         ]
