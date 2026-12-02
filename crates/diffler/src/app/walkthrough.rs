@@ -2026,8 +2026,8 @@ flowchart LR
     }
 
     /// A walkthrough is pinned to the revision it was published against, so
-    /// a stop can point at code the worktree lacks. `e` there says it has
-    /// nothing to edit.
+    /// a stop can point at code the worktree lacks. `e` there says to check
+    /// out its change.
     #[test]
     fn e_on_a_slide_line_whose_file_left_the_worktree_says_so_and_opens_nothing() {
         let fixture = Fixture::new();

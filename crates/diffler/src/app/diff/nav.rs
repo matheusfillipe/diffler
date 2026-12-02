@@ -940,7 +940,7 @@ impl App {
         match self.diff_cursor_file_line() {
             Some((path, _)) if !self.review.repo_root.join(&path).exists() => {
                 self.info(format!(
-                    "{path} is not in the working tree, nothing to edit"
+                    "{path} is not in your working tree; check out its change to edit it"
                 ));
             }
             Some((path, line)) => self.request_editor(&path, line),

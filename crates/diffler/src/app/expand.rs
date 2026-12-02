@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use diffler_core::git::rehunk_file;
-use diffler_core::model::{FileDiff, Hunk};
+use diffler_core::model::{FileDiff, FileStatus, Hunk};
 
 use super::App;
 
@@ -51,6 +51,23 @@ impl App {
         else {
             return;
         };
+        // an added, deleted or untracked file has no hidden lines to reveal
+        let whole = self.diff.as_ref().is_some_and(|diff| {
+            diff.model_for_rows(&self.review).files.iter().any(|file| {
+                file.path == path
+                    && matches!(
+                        file.status,
+                        FileStatus::Added
+                            | FileStatus::Deleted
+                            | FileStatus::Untracked
+                            | FileStatus::Unchanged
+                    )
+            })
+        });
+        if whole {
+            self.info(format!("{path} already shows every line"));
+            return;
+        }
         let default = self.default_context();
         let current = self
             .diff
@@ -175,6 +192,21 @@ mod tests {
         let mut app = App::new(fixture.review(), LoadedConfig::default());
         app.open_working_tree_file("a.txt");
         app
+    }
+
+    #[test]
+    fn plus_on_a_new_file_says_it_already_shows_whole() {
+        let fixture = Fixture::new();
+        fixture.write("a.txt", "one\n");
+        fixture.commit_all("base");
+        fixture.write("b.txt", "fresh\n");
+        let mut app = App::new(fixture.review(), LoadedConfig::default());
+        app.open_working_tree_file("b.txt");
+        app.handle(key('+'));
+        assert_eq!(
+            app.message.as_ref().map(|m| m.text.as_str()),
+            Some("b.txt already shows every line")
+        );
     }
 
     #[test]
