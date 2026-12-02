@@ -793,6 +793,8 @@ pub struct App {
     pub(crate) pr_ranges: std::collections::HashMap<u64, (String, String)>,
     /// A PR open waiting on its head fetch; retried when the fetch lands.
     pub(crate) pending_pr_open: Option<crate::ci::PullRequest>,
+    /// PRs whose moved head we are fetching, to move their range once it lands.
+    pub(crate) pending_pr_refresh: Vec<pr::PrRefresh>,
     /// A branch to switch to once its PR fetch lands.
     pub(crate) pending_pr_switch: Option<String>,
     /// The fetch label of a PR and the branch to add a worktree for once that
@@ -1123,6 +1125,7 @@ impl App {
             pr_checked: false,
             pr_ranges: std::collections::HashMap::new(),
             pending_pr_open: None,
+            pending_pr_refresh: Vec::new(),
             pending_pr_switch: None,
             pending_pr_worktree: None,
             pending_worktree_open: Vec::new(),
@@ -2568,7 +2571,13 @@ impl App {
             self.add_worktree(&branch, false);
             return;
         }
-        if label.starts_with(Self::PR_FETCH_PREFIX) {
+        let refreshed =
+            label.starts_with(Self::PR_FETCH_PREFIX) && self.finish_pr_refresh(label, ok);
+        if refreshed && ok {
+            return;
+        }
+        // a failed refresh reports its toast below and leaves other PRs' waits alone
+        if label.starts_with(Self::PR_FETCH_PREFIX) && !refreshed {
             if let Some(pr) = self.pending_pr_open.take()
                 && self.continue_pr_fetch(&pr, ok)
             {

@@ -336,7 +336,14 @@ impl App {
             }
             page.invalidate();
         }
-        self.answer_pr_waiters(number, result);
+        match result {
+            Ok(conversation) if self.on_pr_head_seen(&conversation.pr) => {
+                if let Some(refresh) = self.refresh_for(number) {
+                    refresh.answer = Some(conversation.clone());
+                }
+            }
+            _ => self.answer_pr_waiters(number, result),
+        }
         if seen {
             self.queue_avatars();
         }
@@ -818,6 +825,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn get_pr_holds_its_answer_until_a_moved_head_lands() {
+        let (_fixture, mut app) = app_on_page();
+        on_github(&mut app);
+        app.pr_ranges.insert(7, ("base".into(), "old".into()));
+        let mut answer = ask(&mut app, McpRequestKind::GetPr { number: Some(7) });
+        app.on_pr_conversation(7, &Ok(Box::new(conversation(7))));
+        assert!(answer.try_recv().is_err(), "waits for the head fetch");
+        let fetch = app.pending_git.take().expect("head fetch queued");
+        app.handle(crate::event::AppEvent::GitDone {
+            label: fetch.label,
+            ok: true,
+            output: String::new(),
+        });
+        assert!(matches!(answer.try_recv(), Ok(McpResponse::Pr(info)) if info.number == 7));
+        assert!(app.pending_pr_refresh.is_empty());
+    }
+
+    #[test]
     fn get_pr_answers_once_the_forge_does() {
         let fixture = standard_fixture();
         let mut app = App::new(fixture.review(), LoadedConfig::default());
@@ -842,13 +867,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn get_pr_reads_the_page_on_screen_without_a_fetch() {
+    fn get_pr_reads_the_forge_fresh_even_with_the_page_on_screen() {
         let (_fixture, mut app) = app_on_page();
         on_github(&mut app);
         app.pending_ci = None;
         let mut answer = ask(&mut app, McpRequestKind::GetPr { number: None });
-        assert!(matches!(answer.try_recv(), Ok(McpResponse::Pr(info)) if info.number == 7));
-        assert!(app.pending_ci.is_none());
+        assert!(answer.try_recv().is_err(), "waits for the forge");
+        assert!(matches!(
+            app.pending_ci,
+            Some(crate::app::CiRequest::PrConversation(7))
+        ));
     }
 
     #[test]

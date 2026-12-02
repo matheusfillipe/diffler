@@ -1299,7 +1299,7 @@ impl DifflerMcp {
     }
 
     #[tool(
-        description = "Read a pull request's description, labels and state, and the comments and review summaries on the pull request as a whole, oldest first. `get_comments` holds its line comments. Omit `number` for the pull request the human has open, else the branch's own. To show it to the human, call `focus` with `review: \"pr:<number>\"` and no file."
+        description = "Read a pull request's description, labels and state, and the comments and review summaries on the pull request as a whole, oldest first. It reads the forge fresh: when the head moved, diffler moves its review of the pull request to the new head, so call it before commenting on a pull request that changed. `get_comments` holds its line comments. Omit `number` for the pull request the human has open, else the branch's own. To show it to the human, call `focus` with `review: \"pr:<number>\"` and no file."
     )]
     async fn get_pr(
         &self,

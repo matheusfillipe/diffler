@@ -93,17 +93,14 @@ impl App {
                 }
                 response
             }
-            McpRequestKind::GetPr { number } => match self.pr_for_agent(number) {
-                Ok(number) => self.loaded_pr_info(number).unwrap_or_else(|| {
-                    McpResponse::Error(format!("PR #{number} has not loaded yet; ask again"))
-                }),
-                Err(err) => McpResponse::Error(err),
-            },
+            McpRequestKind::GetPr { .. } => {
+                McpResponse::Error("get_pr answers once the forge does".to_owned())
+            }
         }
     }
 
-    /// Answers `get_pr` now when an open page holds the conversation, else
-    /// once the forge answers the fetch this starts.
+    /// Answers `get_pr` once the forge answers the fetch this starts, so the
+    /// agent reads the PR's current head and moves its review there.
     pub(crate) fn agent_get_pr(
         &mut self,
         number: Option<u64>,
@@ -117,10 +114,6 @@ impl App {
                 return;
             }
         };
-        if let Some(response) = self.loaded_pr_info(number) {
-            let _ = reply.send(response);
-            return;
-        }
         // an agent that timed out left its waiter behind, and only its PR's load would free it
         self.pr_waiters.retain(|(_, waiting)| !waiting.is_closed());
         self.pr_waiters.push((number, reply));
@@ -163,14 +156,6 @@ impl App {
             .or_else(on_screen)
             .or_else(|| self.pr.as_ref().map(|pr| pr.number))
             .ok_or_else(|| "no pull request is open or on this branch; pass its number".to_owned())
-    }
-
-    fn loaded_pr_info(&self, number: u64) -> Option<McpResponse> {
-        self.pr_pages
-            .iter()
-            .filter(|page| page.number() == number)
-            .find_map(|page| page.conversation.as_ref())
-            .map(|conversation| McpResponse::Pr(Box::new(PrInfo::from_conversation(conversation))))
     }
 
     /// We count every tool call as activity, so an agent that never calls

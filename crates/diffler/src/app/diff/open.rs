@@ -226,25 +226,23 @@ impl App {
         if let Some(range) = self.resolve_pr_range(&pr) {
             return Some(range);
         }
-        if self.declines_pr_fetch() {
-            return None;
+        if self.queue_pr_head_fetch(&pr) {
+            self.pending_pr_open = Some(pr);
         }
-        let (remote, refspec) = self.pr_head_source(pr.number);
-        let base_ref = pr.base_ref.clone();
-        let label = Self::pr_fetch_label(pr.number);
-        self.pending_pr_open = Some(pr);
-        // we fetch the base ref too so merge-base matches the forge's view
-        self.pending_git = Some(crate::app::GitOp {
-            label,
-            argv: vec![
-                "git".to_owned(),
-                "fetch".to_owned(),
-                remote,
-                refspec,
-                base_ref,
-            ],
-        });
         None
+    }
+
+    /// Fetch the PR's head and base ref.
+    pub(crate) fn queue_pr_head_fetch(&mut self, pr: &crate::ci::PullRequest) -> bool {
+        // we fetch the base ref too so merge-base matches the forge's view
+        self.queue_pr_git_fetch(pr.number, |head| vec![head.to_owned(), pr.base_ref.clone()])
+    }
+
+    /// The agent's tools read a PR's diff through its range, so we drop the
+    /// model they cached for the old one.
+    pub(crate) fn set_pr_range(&mut self, number: u64, base: String, head: String) {
+        self.source_models.remove(&ReviewSource::pr(number).key());
+        self.pr_ranges.insert(number, (base, head));
     }
 
     /// `(merge_base, head)` for the PR against the local objects; `None` when
@@ -323,7 +321,7 @@ impl App {
             }
         };
         if let Some((base, head)) = self.ensure_pr_range(pr) {
-            self.pr_ranges.insert(number, (base, head));
+            self.set_pr_range(number, base, head);
             true
         } else {
             self.info(format!("fetching PR #{number} for this walkthrough"));
@@ -334,8 +332,7 @@ impl App {
     pub(crate) fn open_pr_diff(&mut self, number: u64, base: &str, head: &str) {
         match self.review.vcs.tree_diff(base, head) {
             Ok(model) => {
-                self.pr_ranges
-                    .insert(number, (base.to_owned(), head.to_owned()));
+                self.set_pr_range(number, base.to_owned(), head.to_owned());
                 let source = ReviewSource::pr(number);
                 if let Err(err) = self.review.ensure_source(&source) {
                     self.error(err.to_string());

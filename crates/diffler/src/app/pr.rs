@@ -8,6 +8,13 @@ use diffler_core::session::{Anchor, Comment, CommentStatus, Reply};
 use diffler_core::source::ReviewSource;
 
 use super::App;
+
+/// A PR whose moved head we are fetching, and the `get_pr` answer we hold
+/// until its range sits on that head.
+pub(crate) struct PrRefresh {
+    pub(crate) pr: crate::ci::PullRequest,
+    pub(crate) answer: Option<Box<crate::ci::PrConversation>>,
+}
 use crate::ci::{PrComment, ReviewVerdict};
 use crate::text::plural;
 
@@ -344,18 +351,27 @@ impl App {
     /// Fetch the PR's head into a local branch of its own name. `false` when
     /// this repo cannot fetch, which we have reported.
     pub(crate) fn queue_pr_fetch(&mut self, pr: &crate::ci::PullRequest) -> bool {
+        self.queue_pr_git_fetch(pr.number, |head| {
+            vec![format!("{head}:refs/heads/{}", pr.head_ref)]
+        })
+    }
+
+    /// `git fetch` from the PR's remote, with refspecs built from its head ref.
+    /// `false` when this repo cannot fetch, which we have reported.
+    pub(crate) fn queue_pr_git_fetch(
+        &mut self,
+        number: u64,
+        refspecs: impl FnOnce(&str) -> Vec<String>,
+    ) -> bool {
         if self.declines_pr_fetch() {
             return false;
         }
-        let (remote, head) = self.pr_head_source(pr.number);
+        let (remote, head) = self.pr_head_source(number);
+        let mut argv = vec!["git".to_owned(), "fetch".to_owned(), remote];
+        argv.extend(refspecs(&head));
         self.pending_git = Some(super::GitOp {
-            label: Self::pr_fetch_label(pr.number),
-            argv: vec![
-                "git".to_owned(),
-                "fetch".to_owned(),
-                remote,
-                format!("{head}:refs/heads/{}", pr.head_ref),
-            ],
+            label: Self::pr_fetch_label(number),
+            argv,
         });
         true
     }
@@ -756,16 +772,69 @@ impl App {
         }
     }
 
-    pub(crate) fn on_pr_head_seen(&mut self, pr: &crate::ci::PullRequest) {
+    /// `true` while we fetch this PR's moved head.
+    pub(crate) fn on_pr_head_seen(&mut self, pr: &crate::ci::PullRequest) -> bool {
+        if self.refresh_for(pr.number).is_some() {
+            return true;
+        }
         let moved = self
             .pr_ranges
             .get(&pr.number)
             .is_some_and(|(_, head)| *head != pr.head_oid);
-        if !moved || self.pending_pr_open.is_some() {
-            return;
+        let opening = self.pending_pr_open.as_ref().map(|open| open.number);
+        if !moved || opening == Some(pr.number) {
+            return false;
         }
-        self.info(format!("PR #{} head moved: refreshing the diff", pr.number));
-        self.open_pr_review_for(pr.clone());
+        if let Some((base, head)) = self.resolve_pr_range(pr) {
+            self.move_pr_range(pr.number, base, head);
+            return false;
+        }
+        if !self.queue_pr_head_fetch(pr) {
+            return false;
+        }
+        self.pending_pr_refresh.push(PrRefresh {
+            pr: pr.clone(),
+            answer: None,
+        });
+        true
+    }
+
+    /// The PR diff on screen reopens in place; anywhere else, a walkthrough
+    /// about the PR included, we move the range and leave the human's screen.
+    fn move_pr_range(&mut self, number: u64, base: String, head: String) {
+        let source = ReviewSource::pr(number);
+        if self.diff.as_ref().is_some_and(|diff| diff.source == source) {
+            self.info(format!("PR #{number} head moved: refreshing the diff"));
+            self.open_pr_diff(number, &base, &head);
+        } else {
+            self.set_pr_range(number, base, head);
+        }
+    }
+
+    pub(crate) fn refresh_for(&mut self, number: u64) -> Option<&mut PrRefresh> {
+        self.pending_pr_refresh
+            .iter_mut()
+            .find(|refresh| refresh.pr.number == number)
+    }
+
+    /// `false` when `label` is no refresh fetch of ours. An agent's `get_pr`
+    /// waits for this, so it never reads the PR against its old head.
+    pub(crate) fn finish_pr_refresh(&mut self, label: &str, ok: bool) -> bool {
+        let Some(index) = self
+            .pending_pr_refresh
+            .iter()
+            .position(|refresh| Self::pr_fetch_label(refresh.pr.number) == label)
+        else {
+            return false;
+        };
+        let refresh = self.pending_pr_refresh.swap_remove(index);
+        if let Some((base, head)) = self.resolve_pr_range(&refresh.pr).filter(|_| ok) {
+            self.move_pr_range(refresh.pr.number, base, head);
+        }
+        if let Some(answer) = refresh.answer {
+            self.answer_pr_waiters(refresh.pr.number, &Ok(answer));
+        }
+        true
     }
 
     pub(crate) fn queue_pr_comment_edit(
@@ -1628,10 +1697,42 @@ mod tests {
             "{:?}",
             git.argv
         );
-        assert_eq!(app.pending_pr_open.as_ref().map(|p| p.number), Some(5));
+        assert!(app.refresh_for(5).is_some());
+        assert!(
+            app.diff.is_none(),
+            "an off-screen PR leaves the screen alone"
+        );
         // a second sighting while the fetch is pending must not re-queue
         app.on_pr_head_seen(&moved);
         assert!(app.pending_git.is_none(), "fetch already in flight");
+
+        app.pr_ranges.insert(6, ("base".into(), head));
+        app.on_pr_head_seen(&crate::ci::PullRequest { number: 6, ..moved });
+        assert!(app.pending_git.is_some(), "another PR refreshes alongside");
+    }
+
+    #[test]
+    fn an_off_screen_pr_whose_new_head_is_local_moves_its_range_in_place() {
+        let fixture = standard_fixture();
+        let mut app = App::new(fixture.review(), LoadedConfig::default());
+        let head = app.review.vcs.resolve("HEAD").expect("head oid");
+        app.pr_ranges.insert(5, ("base".into(), "old".into()));
+        app.source_models
+            .insert(ReviewSource::pr(5).key(), std::sync::Arc::default());
+        let pr = crate::ci::PullRequest {
+            head_oid: head.clone(),
+            ..crate::app::pr_page::tests::pr(5)
+        };
+        app.on_pr_head_seen(&pr);
+        assert_eq!(
+            app.pr_ranges.get(&5).map(|(_, h)| h.as_str()),
+            Some(head.as_str())
+        );
+        assert!(
+            app.source_models.is_empty(),
+            "the stale agent model is dropped"
+        );
+        assert!(app.pending_git.is_none() && app.diff.is_none());
     }
 
     /// A force-push reopens the PR unattended, so we find the cursor's row by
