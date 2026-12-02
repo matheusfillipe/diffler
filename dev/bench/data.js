@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796219390798,
+  "lastUpdate": 1796219607636,
   "repoUrl": "https://github.com/matheusfillipe/diffler",
   "entries": {
     "Benchmark": [
@@ -23231,6 +23231,102 @@ window.BENCHMARK_DATA = {
             "name": "scope_index/20000",
             "value": 54529430,
             "range": "± 1817835",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "42207a4103b69e31dd90c7d3d2c4ef758e2ee20d",
+          "message": "chore(deps): bump the deps group with 5 updates (#69)\n\nBumps the deps group with 5 updates:\n\n| Package | From | To |\n| --- | --- | --- |\n| [clap](https://github.com/clap-rs/clap) | `4.6.7` | `4.6.9` |\n| [tree-sitter-c-sharp](https://github.com/tree-sitter/tree-sitter-c-sharp) | `0.23.5` | `0.24.0` |\n| [tree-sitter-php](https://github.com/tree-sitter/tree-sitter-php) | `0.25.1` | `0.25.2` |\n| [toml](https://github.com/toml-rs/toml) | `1.2.1+spec-1.1.0` | `1.2.2+spec-1.1.0` |\n| [uuid](https://github.com/uuid-rs/uuid) | `1.29.2` | `1.29.3` |\n\n\nUpdates `clap` from 4.6.7 to 4.6.9\n- [Release notes](https://github.com/clap-rs/clap/releases)\n- [Changelog](https://github.com/clap-rs/clap/blob/main/CHANGELOG.md)\n- [Commits](https://github.com/clap-rs/clap/compare/clap_complete-v4.6.7...clap_complete-v4.6.9)\n\nUpdates `tree-sitter-c-sharp` from 0.23.5 to 0.24.0\n- [Release notes](https://github.com/tree-sitter/tree-sitter-c-sharp/releases)\n- [Changelog](https://github.com/tree-sitter/tree-sitter-c-sharp/blob/master/Release.md)\n- [Commits](https://github.com/tree-sitter/tree-sitter-c-sharp/compare/v0.23.5...v0.24.0)\n\nUpdates `tree-sitter-php` from 0.25.1 to 0.25.2\n- [Release notes](https://github.com/tree-sitter/tree-sitter-php/releases)\n- [Commits](https://github.com/tree-sitter/tree-sitter-php/compare/v0.25.1...v0.25.2)\n\nUpdates `toml` from 1.2.1+spec-1.1.0 to 1.2.2+spec-1.1.0\n- [Commits](https://github.com/toml-rs/toml/compare/toml-v1.2.1...toml-v1.2.2)\n\nUpdates `uuid` from 1.29.2 to 1.29.3\n- [Release notes](https://github.com/uuid-rs/uuid/releases)\n- [Commits](https://github.com/uuid-rs/uuid/compare/v1.29.2...v1.29.3)\n\n---\nupdated-dependencies:\n- dependency-name: clap\n  dependency-version: 4.6.9\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: deps\n- dependency-name: tree-sitter-c-sharp\n  dependency-version: 0.24.0\n  dependency-type: direct:production\n  update-type: version-update:semver-minor\n  dependency-group: deps\n- dependency-name: tree-sitter-php\n  dependency-version: 0.25.2\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: deps\n- dependency-name: toml\n  dependency-version: 1.2.2+spec-1.1.0\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: deps\n- dependency-name: uuid\n  dependency-version: 1.29.3\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: deps\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-02T14:46:50+01:00",
+          "tree_id": "455f225340d83df67290d268d0677e6f9c3f2454",
+          "url": "https://github.com/matheusfillipe/diffler/commit/42207a4103b69e31dd90c7d3d2c4ef758e2ee20d"
+        },
+        "date": 1796219606864,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "syndiff_emphasis/1000",
+            "value": 6335445,
+            "range": "± 140085",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/1000",
+            "value": 12453,
+            "range": "± 124",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/1000",
+            "value": 4521240,
+            "range": "± 71920",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/1000",
+            "value": 3585541,
+            "range": "± 47982",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "syndiff_emphasis/5000",
+            "value": 35947080,
+            "range": "± 595783",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/5000",
+            "value": 64416,
+            "range": "± 484",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/5000",
+            "value": 22895746,
+            "range": "± 148691",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/5000",
+            "value": 18062561,
+            "range": "± 194641",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "syndiff_emphasis/20000",
+            "value": 149845557,
+            "range": "± 1236703",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/20000",
+            "value": 258164,
+            "range": "± 3188",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/20000",
+            "value": 94245910,
+            "range": "± 1964553",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/20000",
+            "value": 74168895,
+            "range": "± 1088342",
             "unit": "ns/iter"
           }
         ]
