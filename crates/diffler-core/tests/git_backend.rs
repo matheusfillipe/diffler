@@ -1194,11 +1194,12 @@ fn commit_and_amend_sign_when_the_repo_config_asks() {
     let fx = Fixture::new();
     fx.write("a.txt", "one\n");
     fx.commit_all("base");
-    // git takes a signature from any gpg.program that reports SIG_CREATED
+    // git takes a signature from any gpg.program that reads the commit and
+    // reports SIG_CREATED; an early exit breaks git's write to it
     let gpg = fx.root().join("fake-gpg");
     write_script(
         &gpg,
-        "printf '\\n[GNUPG:] SIG_CREATED \\n' >&2\necho FAKE-SIGNATURE\n",
+        "cat > /dev/null\nprintf '\\n[GNUPG:] SIG_CREATED \\n' >&2\necho FAKE-SIGNATURE\n",
     );
     let mut config = fx.repo.config().expect("config");
     config.set_bool("commit.gpgsign", true).expect("config");
