@@ -1,6 +1,8 @@
 mod common;
 
 use std::fmt::Write as _;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use common::Fixture;
@@ -1177,6 +1179,93 @@ fn commit_creates_commit_and_clears_staged() {
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].subject, "change a");
     assert_eq!(entries[0].oid, oid);
+}
+
+#[cfg(unix)]
+#[allow(clippy::expect_used)]
+fn write_script(path: &Path, body: &str) {
+    std::fs::write(path, format!("#!/bin/sh\n{body}")).expect("write script");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+#[cfg(unix)]
+#[test]
+fn commit_and_amend_sign_when_the_repo_config_asks() {
+    let fx = Fixture::new();
+    fx.write("a.txt", "one\n");
+    fx.commit_all("base");
+    // git takes a signature from any gpg.program that reports SIG_CREATED
+    let gpg = fx.root().join("fake-gpg");
+    write_script(
+        &gpg,
+        "printf '\\n[GNUPG:] SIG_CREATED \\n' >&2\necho FAKE-SIGNATURE\n",
+    );
+    let mut config = fx.repo.config().expect("config");
+    config.set_bool("commit.gpgsign", true).expect("config");
+    config
+        .set_str("gpg.program", gpg.to_str().expect("utf-8 path"))
+        .expect("config");
+
+    let v = vcs(&fx);
+    fx.write("a.txt", "two\n");
+    v.stage(Path::new("a.txt")).expect("stage");
+    let committed = v.commit("signed change").expect("commit");
+    let reworded = v.amend(Some("signed reword"), false).expect("amend");
+    for oid in [committed, reworded] {
+        let (signature, _) = fx
+            .repo
+            .extract_signature(&git2::Oid::from_str(&oid).expect("oid"), None)
+            .expect("the commit carries a signature");
+        assert!(
+            signature
+                .as_str()
+                .is_ok_and(|s| s.contains("FAKE-SIGNATURE"))
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failing_commit_hook_rejects_the_commit_with_its_output() {
+    let fx = Fixture::new();
+    fx.write("a.txt", "one\n");
+    fx.commit_all("base");
+    let before = head_oid(&fx);
+    write_script(
+        &fx.root().join(".git/hooks/pre-commit"),
+        "echo 'lint failed in a.txt' >&2\nexit 1\n",
+    );
+
+    let v = vcs(&fx);
+    fx.write("a.txt", "two\n");
+    v.stage(Path::new("a.txt")).expect("stage");
+    let err = v.commit("blocked").expect_err("hook rejects");
+    assert_eq!(err.to_string(), "lint failed in a.txt");
+    assert_eq!(head_oid(&fx), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn staging_after_a_hook_restaged_a_file_keeps_the_hooks_version() {
+    let fx = Fixture::new();
+    fx.write("a.txt", "one\n");
+    fx.write("b.txt", "one\n");
+    fx.commit_all("base");
+    write_script(
+        &fx.root().join(".git/hooks/pre-commit"),
+        "echo formatted > a.txt\ngit add a.txt\n",
+    );
+
+    let v = vcs(&fx);
+    fx.write("a.txt", "unformatted\n");
+    v.stage(Path::new("a.txt")).expect("stage");
+    v.commit("format a").expect("commit");
+    fx.write("b.txt", "two\n");
+    v.stage(Path::new("b.txt")).expect("stage");
+
+    let staged = v.status().expect("status").staged.files;
+    let paths: Vec<&str> = staged.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, ["b.txt"]);
 }
 
 #[test]

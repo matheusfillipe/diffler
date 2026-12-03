@@ -20,6 +20,8 @@ pub fn init_repo(root: &Path, initial_branch: Option<&str>) -> git2::Repository 
     // pin line endings so checkout restores exact bytes across platforms
     config.set_str("core.autocrlf", "false").expect("config");
     config.set_str("core.eol", "lf").expect("config");
+    // we commit through the git CLI, which would sign with the developer's key
+    config.set_bool("commit.gpgsign", false).expect("config");
     repo
 }
 

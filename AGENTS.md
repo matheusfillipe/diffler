@@ -10,7 +10,7 @@ small native binary, alternate-screen TUI, no daemon, no browser).
 
 ```
 crates/diffler-core/   pure logic, no terminal (errors via thiserror):
-  vcs.rs / git.rs      Vcs trait + git2 backend (status, diff, log, stage, commit, branch)
+  vcs.rs / git.rs      Vcs trait + git2 backend (status, diff, log, stage, branch); commit and amend run the git CLI
   jj.rs                JjVcs: git2 reads over jj's store, `jj` CLI for writes and jj's own view
   repo.rs              repository discovery and backend selection (git vs jj)
   model.rs diff.rs     diff model, hunks

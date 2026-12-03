@@ -3,7 +3,9 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
 use crate::diffalgo::{DiffAlgorithm, DiffSettings, histogram_hunks};
 use crate::model::{
@@ -159,6 +161,28 @@ impl GitVcs {
 
     fn workdir_path(&self) -> Result<&Path, VcsError> {
         self.repo.workdir().ok_or(VcsError::NoWorkdir)
+    }
+
+    /// We commit through the git CLI so the user's signing, hooks and other
+    /// commit config apply. Returns the new HEAD id.
+    fn git_commit(&self, args: &[&str]) -> Result<String, VcsError> {
+        let output = Command::new("git")
+            .current_dir(self.workdir_path()?)
+            .args(["commit", "--quiet"])
+            .args(args)
+            .output()
+            .map_err(|err| match err.kind() {
+                io::ErrorKind::NotFound => {
+                    VcsError::Rejected("install git on PATH to commit".into())
+                }
+                _ => VcsError::Io(err),
+            })?;
+        if !output.status.success() {
+            return Err(VcsError::Rejected(git_failure(&output)));
+        }
+        // a hook may stage files, and the next stage writes our cached index back
+        self.repo.index()?.read(true)?;
+        Ok(self.repo.refname_to_id("HEAD")?.to_string())
     }
 
     /// `base` tree vs index + worktree, untracked included, renames found.
@@ -977,25 +1001,7 @@ impl Vcs for GitVcs {
         if message.trim().is_empty() {
             return Err(VcsError::Rejected("empty commit message".into()));
         }
-        let mut index = self.repo.index()?;
-        let tree_id = index.write_tree()?;
-        let tree = self.repo.find_tree(tree_id)?;
-        let signature = self.repo.signature()?;
-        let parent = match self.repo.head() {
-            Ok(head) => Some(head.peel_to_commit()?),
-            Err(err) if err.code() == git2::ErrorCode::UnbornBranch => None,
-            Err(err) => return Err(err.into()),
-        };
-        let parents: Vec<&git2::Commit<'_>> = parent.iter().collect();
-        let oid = self.repo.commit(
-            Some("HEAD"),
-            &signature,
-            &signature,
-            message,
-            &tree,
-            &parents,
-        )?;
-        Ok(oid.to_string())
+        self.git_commit(&["--allow-empty", "-m", message])
     }
 
     fn head_message(&self) -> Result<String, VcsError> {
@@ -1014,16 +1020,15 @@ impl Vcs for GitVcs {
         {
             return Err(VcsError::Rejected("empty commit message".into()));
         }
-        let head = self.repo.head()?.peel_to_commit()?;
-        let tree = if use_index {
-            let mut index = self.repo.index()?;
-            let tree_id = index.write_tree()?;
-            self.repo.find_tree(tree_id)?
-        } else {
-            head.tree()?
-        };
-        let oid = head.amend(Some("HEAD"), None, None, None, message, Some(&tree))?;
-        Ok(oid.to_string())
+        let mut args = vec!["--amend", "--allow-empty"];
+        if !use_index {
+            args.push("--only");
+        }
+        match message {
+            Some(message) => args.extend(["-m", message]),
+            None => args.push("--no-edit"),
+        }
+        self.git_commit(&args)
     }
 
     fn create_branch(&self, name: &str, checkout: bool) -> Result<(), VcsError> {
@@ -1572,6 +1577,25 @@ fn render_hunk_patch_from_model(
         reverse,
     );
     out
+}
+
+/// git names its own failures on `error:` or `fatal:` lines, while a failing
+/// hook prints only its own output, so we fall back to its last line.
+fn git_failure(output: &Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines
+        .iter()
+        .find(|line| line.starts_with("error:") || line.starts_with("fatal:"))
+        .or_else(|| lines.last())
+        .map_or_else(
+            || "run git commit in a shell to see why it failed".to_owned(),
+            |line| (*line).to_owned(),
+        )
 }
 
 /// `(label, subject, time)` of a worktree's HEAD: the branch, or the commit a

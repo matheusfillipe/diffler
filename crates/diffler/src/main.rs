@@ -315,11 +315,13 @@ async fn run(
                 .await
                 .map_err(|err| err.to_string())
                 .and_then(|result| result.map_err(|err| err.to_string()));
+            // we finish before retaking the tty, so a commit's hooks and signing
+            // prompt (pinentry, ssh-keygen) get the plain terminal
+            tokio::task::block_in_place(|| workspace.editor_finished(tab, purpose, outcome));
             terminal = ratatui::init();
             set_mouse_capture(true);
             terminal.clear()?;
             events = spawn_input(&tx);
-            workspace.editor_finished(tab, purpose, outcome);
             needs_draw = true;
             continue;
         }
