@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796335854359,
+  "lastUpdate": 1796336291339,
   "repoUrl": "https://github.com/matheusfillipe/diffler",
   "entries": {
     "Benchmark": [
@@ -23807,6 +23807,102 @@ window.BENCHMARK_DATA = {
             "name": "scope_index/20000",
             "value": 56449924,
             "range": "± 1435501",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "matheusfillipeag@gmail.com",
+            "name": "Matheus Fillipe",
+            "username": "matheusfillipe"
+          },
+          "committer": {
+            "email": "matheusfillipeag@gmail.com",
+            "name": "Matheus Fillipe",
+            "username": "matheusfillipe"
+          },
+          "distinct": true,
+          "id": "1651832bb287c948f07ced7ae0b5de656d7d93dc",
+          "message": "test: let the fake signer read the commit before it answers",
+          "timestamp": "2026-12-03T23:14:33+01:00",
+          "tree_id": "84d3b89c49609635a4cd0922b5e0d2433d0b1314",
+          "url": "https://github.com/matheusfillipe/diffler/commit/1651832bb287c948f07ced7ae0b5de656d7d93dc"
+        },
+        "date": 1796336290372,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "syndiff_emphasis/1000",
+            "value": 5559652,
+            "range": "± 67000",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/1000",
+            "value": 17134,
+            "range": "± 236",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/1000",
+            "value": 4231029,
+            "range": "± 56581",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/1000",
+            "value": 3306969,
+            "range": "± 35991",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "syndiff_emphasis/5000",
+            "value": 36896580,
+            "range": "± 883261",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/5000",
+            "value": 85569,
+            "range": "± 1184",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/5000",
+            "value": 23043621,
+            "range": "± 663481",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/5000",
+            "value": 16331906,
+            "range": "± 250751",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "syndiff_emphasis/20000",
+            "value": 147900666,
+            "range": "± 2433556",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/20000",
+            "value": 345476,
+            "range": "± 3295",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/20000",
+            "value": 93291158,
+            "range": "± 2068514",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/20000",
+            "value": 71190729,
+            "range": "± 1248875",
             "unit": "ns/iter"
           }
         ]
