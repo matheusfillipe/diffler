@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796228385118,
+  "lastUpdate": 1796320622664,
   "repoUrl": "https://github.com/matheusfillipe/diffler",
   "entries": {
     "Benchmark": [
@@ -23519,6 +23519,102 @@ window.BENCHMARK_DATA = {
             "name": "scope_index/20000",
             "value": 78215748,
             "range": "± 4873590",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2a9bb5b11dfc90e22f6626c7a7a7aff70cf65d72",
+          "message": "chore(deps): bump the deps group with 3 updates (#71)\n\nBumps the deps group with 3 updates: [clap](https://github.com/clap-rs/clap), [rmcp](https://github.com/modelcontextprotocol/rust-sdk) and [tree-sitter-scala](https://github.com/tree-sitter/tree-sitter-scala).\n\n\nUpdates `clap` from 4.6.9 to 4.6.10\n- [Release notes](https://github.com/clap-rs/clap/releases)\n- [Changelog](https://github.com/clap-rs/clap/blob/main/CHANGELOG.md)\n- [Commits](https://github.com/clap-rs/clap/compare/clap_complete-v4.6.9...clap_complete-v4.6.10)\n\nUpdates `rmcp` from 3.11.0 to 3.12.0\n- [Release notes](https://github.com/modelcontextprotocol/rust-sdk/releases)\n- [Changelog](https://github.com/modelcontextprotocol/rust-sdk/blob/main/release-plz.toml)\n- [Commits](https://github.com/modelcontextprotocol/rust-sdk/compare/rmcp-v3.11.0...rmcp-v3.12.0)\n\nUpdates `tree-sitter-scala` from 0.26.13 to 0.26.14\n- [Release notes](https://github.com/tree-sitter/tree-sitter-scala/releases)\n- [Commits](https://github.com/tree-sitter/tree-sitter-scala/compare/v0.26.13...v0.26.14)\n\n---\nupdated-dependencies:\n- dependency-name: clap\n  dependency-version: 4.6.10\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: deps\n- dependency-name: rmcp\n  dependency-version: 3.12.0\n  dependency-type: direct:production\n  update-type: version-update:semver-minor\n  dependency-group: deps\n- dependency-name: tree-sitter-scala\n  dependency-version: 0.26.14\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: deps\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-03T18:53:11+01:00",
+          "tree_id": "ec6d7010df6eb3239ad66a53eed28138bc932522",
+          "url": "https://github.com/matheusfillipe/diffler/commit/2a9bb5b11dfc90e22f6626c7a7a7aff70cf65d72"
+        },
+        "date": 1796320621810,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "syndiff_emphasis/1000",
+            "value": 7402417,
+            "range": "± 91969",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/1000",
+            "value": 22882,
+            "range": "± 219",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/1000",
+            "value": 5310560,
+            "range": "± 42489",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/1000",
+            "value": 4377354,
+            "range": "± 77104",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "syndiff_emphasis/5000",
+            "value": 45412902,
+            "range": "± 1276320",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/5000",
+            "value": 115317,
+            "range": "± 329",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/5000",
+            "value": 27389238,
+            "range": "± 181848",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/5000",
+            "value": 22249760,
+            "range": "± 175065",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "syndiff_emphasis/20000",
+            "value": 193215288,
+            "range": "± 1088784",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/20000",
+            "value": 484879,
+            "range": "± 2820",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/20000",
+            "value": 122051387,
+            "range": "± 837747",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/20000",
+            "value": 101868093,
+            "range": "± 3403629",
             "unit": "ns/iter"
           }
         ]
