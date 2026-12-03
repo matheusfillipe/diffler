@@ -828,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "diffler"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -862,7 +862,7 @@ dependencies = [
 
 [[package]]
 name = "diffler-core"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "arborium-dockerfile",
  "criterion",
