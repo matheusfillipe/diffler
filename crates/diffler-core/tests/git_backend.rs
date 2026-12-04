@@ -1234,7 +1234,7 @@ fn a_failing_commit_hook_rejects_the_commit_with_its_output() {
     let before = head_oid(&fx);
     write_script(
         &fx.root().join(".git/hooks/pre-commit"),
-        "echo 'lint failed in a.txt' >&2\nexit 1\n",
+        "echo 'a.txt:1 trailing space'\necho 'lint failed in a.txt' >&2\nexit 1\n",
     );
 
     let v = vcs(&fx);
@@ -1242,6 +1242,10 @@ fn a_failing_commit_hook_rejects_the_commit_with_its_output() {
     v.stage(Path::new("a.txt")).expect("stage");
     let err = v.commit("blocked").expect_err("hook rejects");
     assert_eq!(err.to_string(), "lint failed in a.txt");
+    let VcsError::Command { output, .. } = err else {
+        panic!("a hook failure keeps its output: {err:?}");
+    };
+    assert!(output.contains("a.txt:1 trailing space"), "{output}");
     assert_eq!(head_oid(&fx), before);
 }
 

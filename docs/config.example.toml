@@ -137,6 +137,7 @@
 # open_file_picker = "gf"      # fuzzy over every tracked file
 # blame = "B"                  # blame the file under the cursor
 # open_stats = "L"             # see lines of code per language
+# command_output = "$"         # everything the last failed git command printed
 # yank = "y"                   # a pull request as its URL, a commit as its sha
 # refresh = "<c-r>"
 

@@ -122,11 +122,22 @@ pub struct CiLogView {
 
 impl CiLogView {
     pub fn parse(raw: &str, metas: &[LogStepMeta]) -> Self {
-        let mut steps = if metas.is_empty() {
+        Self::from_steps(if metas.is_empty() {
             sections_by_group(raw)
         } else {
             sections_by_step(raw, metas)
-        };
+        })
+    }
+
+    /// One open section titled `label` that holds a failed command's output.
+    pub fn command(label: &str, output: &str) -> Self {
+        let lines: Vec<String> = output.lines().map(strip_ansi).collect();
+        let mut step = CiLogStep::new(label.to_owned(), Some(JobStatus::Failed), None, lines);
+        step.folded = false;
+        Self::from_steps(vec![step])
+    }
+
+    fn from_steps(mut steps: Vec<CiLogStep>) -> Self {
         for step in &mut steps {
             step.kinds = LogLineKind::classify(&step.lines);
         }
@@ -257,6 +268,28 @@ impl App {
             job,
             offset: 0,
         });
+    }
+
+    /// Open the last failed git command's output on the log screen. The log is
+    /// complete, so we mark it done and nothing polls for more.
+    pub(super) fn open_command_output(&mut self) {
+        let Some(failed) = self.failed_command.as_ref() else {
+            self.info("no git command has failed yet");
+            return;
+        };
+        // the CI views below would share this screen's log and run slots
+        if self
+            .screens
+            .iter()
+            .any(|screen| matches!(screen, Screen::CiLog | Screen::Graph))
+        {
+            self.info("go back from the CI view to see the git output");
+            return;
+        }
+        self.ci_log = Some(CiLogView::command(&failed.label, &failed.output));
+        self.open_job = None;
+        self.log_done = true;
+        self.push_screen(Screen::CiLog);
     }
 
     /// Opens job `lint` of run `1` and hands back the answer `text` would get.

@@ -18,6 +18,10 @@ pub enum VcsError {
     /// Domain refusal, e.g. discarding a file with staged changes.
     #[error("{0}")]
     Rejected(String),
+    /// A command the backend ran failed: `summary` is its reason in one line,
+    /// `output` everything it printed.
+    #[error("{summary}")]
+    Command { summary: String, output: String },
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

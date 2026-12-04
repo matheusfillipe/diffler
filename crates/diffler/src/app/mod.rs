@@ -361,6 +361,12 @@ pub struct GitOp {
     pub argv: Vec<String>,
 }
 
+/// The last failed git command and everything it printed.
+struct FailedCommand {
+    label: String,
+    output: String,
+}
+
 struct Keymaps {
     status: Keymap,
     diff: Keymap,
@@ -853,6 +859,7 @@ pub struct App {
     pub ci_log: Option<ci_log::CiLogView>,
     /// Stops polling; a dump-mode provider returns the whole log in one chunk.
     log_done: bool,
+    failed_command: Option<FailedCommand>,
     pub pending_ci: Option<CiRequest>,
     pub file: Option<file::FileView>,
     pub pending_file: Option<file::FileOpen>,
@@ -1156,6 +1163,7 @@ impl App {
             log_steps: Vec::new(),
             ci_log: None,
             log_done: false,
+            failed_command: None,
             modal: None,
             modal_hits: None,
             search: None,
@@ -1854,6 +1862,7 @@ impl App {
             Action::Blame => self.blame_focused(),
             Action::FileHistory => self.file_history_focused(),
             Action::OpenStats => self.open_stats(),
+            Action::CommandOutput => self.open_command_output(),
             // the composer and the input modal handle this key first
             Action::EditExternally => {
                 self.info("nothing here to edit; open a comment or a field first");
@@ -2316,6 +2325,28 @@ impl App {
         });
     }
 
+    /// Show a failed git command's `summary` and keep its whole `output` for
+    /// the key that opens it.
+    pub(crate) fn command_failed(&mut self, label: &str, summary: &str, output: &str) {
+        self.failed_command = Some(FailedCommand {
+            label: label.to_owned(),
+            output: output.to_owned(),
+        });
+        let hint = self
+            .active_keymap()
+            .chord_for(Action::CommandOutput)
+            .map(|key| format!(" · {key} to see the output"))
+            .unwrap_or_default();
+        self.error(format!("{summary}{hint}"));
+    }
+
+    pub(crate) fn vcs_error(&mut self, label: &str, err: VcsError) {
+        match err {
+            VcsError::Command { summary, output } => self.command_failed(label, &summary, &output),
+            err => self.error(err.to_string()),
+        }
+    }
+
     pub(crate) fn vcs_op(&mut self, op: impl FnOnce(&dyn Vcs) -> Result<(), VcsError>) {
         match op(self.review.vcs.as_ref()) {
             Ok(()) => self.queue_refresh(),
@@ -2625,9 +2656,9 @@ impl App {
         } else if !jj && self.network_recovery(label, output) {
             // the recovery dialog replaces the raw error
         } else if summary.is_empty() {
-            self.error(format!("{label} failed"));
+            self.command_failed(label, &format!("{label} failed"), output);
         } else {
-            self.error(summary);
+            self.command_failed(label, &summary, output);
         }
     }
 
@@ -3803,7 +3834,7 @@ mod tests {
         let message = app.message.expect("reported");
         assert_eq!(
             message.text,
-            "Error: failed to push: rejected [non-fast-forward]"
+            "Error: failed to push: rejected [non-fast-forward] · $ to see the output"
         );
     }
 
@@ -4047,7 +4078,10 @@ mod tests {
         });
         let message = app.message.expect("status");
         assert_eq!(message.severity, Severity::Error);
-        assert_eq!(message.text, "fatal: No configured push destination.");
+        assert_eq!(
+            message.text,
+            "fatal: No configured push destination. · $ to see the output"
+        );
     }
 
     #[test]

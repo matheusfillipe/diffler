@@ -236,7 +236,7 @@ impl App {
                     self.info(format!("amended {oid7} {subject}"));
                 }
             }
-            Err(err) => self.error(err.to_string()),
+            Err(err) => self.vcs_error("commit --amend", err),
         }
     }
 
@@ -324,7 +324,7 @@ impl App {
                     self.info(format!("committed {oid7} {subject}"));
                 }
             }
-            Err(err) => self.error(err.to_string()),
+            Err(err) => self.vcs_error("commit", err),
         }
     }
 

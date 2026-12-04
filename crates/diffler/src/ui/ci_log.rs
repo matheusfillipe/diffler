@@ -187,6 +187,29 @@ mod tests {
     }
 
     #[test]
+    fn dollar_opens_the_whole_output_of_the_last_failed_git_command() {
+        let fixture = standard_fixture();
+        let mut app = App::new(fixture.review(), LoadedConfig::default());
+        app.handle(crate::event::AppEvent::GitDone {
+            label: "fetch".to_owned(),
+            ok: false,
+            output:
+                "fatal: unable to access the remote\n\u{1b}[31mhint: check your network\u{1b}[0m\n"
+                    .to_owned(),
+        });
+        let toast = app.message.as_ref().expect("error toast");
+        assert_eq!(
+            toast.text,
+            "fatal: unable to access the remote · $ to see the output"
+        );
+        app.dispatch(Action::CommandOutput);
+        let backend = TestBackend::new(60, 6);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        terminal.draw(|f| draw(f, &mut app)).expect("draw");
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
     fn renders_folded_steps_by_default() {
         let mut app = build_app();
         let backend = TestBackend::new(60, 8);

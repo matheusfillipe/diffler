@@ -1,0 +1,10 @@
+---
+source: crates/diffler/src/ui/ci_log.rs
+expression: terminal.backend()
+---
+" <tab> fold · / search · y yank · ? help                    "
+"                                                            "
+"▌▾ × fetch  2 lines                                         "
+"    fatal: unable to access the remote                      "
+"    hint: check your network                                "
+" LOGS  fixture@main · mcp off · 3 files, 0 viewed           "

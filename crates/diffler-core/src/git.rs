@@ -178,7 +178,12 @@ impl GitVcs {
                 _ => VcsError::Io(err),
             })?;
         if !output.status.success() {
-            return Err(VcsError::Rejected(git_failure(&output)));
+            let mut printed = String::from_utf8_lossy(&output.stderr).into_owned();
+            printed.push_str(&String::from_utf8_lossy(&output.stdout));
+            return Err(VcsError::Command {
+                summary: git_failure(&output),
+                output: printed,
+            });
         }
         // a hook may stage files, and the next stage writes our cached index back
         self.repo.index()?.read(true)?;

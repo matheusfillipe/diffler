@@ -61,6 +61,8 @@ pub enum Action {
     CreatePr,
     CommentsOverview,
     OpenStats,
+    /// Open what the last failed git command printed.
+    CommandOutput,
     CycleSort,
     SubmitReview,
     CommitFlow,
@@ -220,6 +222,7 @@ impl Action {
             Self::CreatePr => "create_pr",
             Self::CommentsOverview => "comments_overview",
             Self::OpenStats => "open_stats",
+            Self::CommandOutput => "command_output",
             Self::CycleSort => "cycle_sort",
             Self::SubmitReview => "submit_review",
             Self::CommitFlow => "commit_flow",
@@ -379,6 +382,7 @@ impl Action {
             Self::CreatePr => "open a pull request for this branch",
             Self::CommentsOverview => "show or hide the comment list",
             Self::OpenStats => "see lines of code per language",
+            Self::CommandOutput => "see the last failed git output",
             Self::CycleSort => "sort by another column",
             Self::SubmitReview => "post your pending PR comments as one review",
             Self::CommitFlow => "commit staged changes",
@@ -485,7 +489,7 @@ impl Action {
         }
     }
 
-    pub(crate) const ALL: [Self; 150] = [
+    pub(crate) const ALL: [Self; 151] = [
         Self::CenterCursor,
         Self::CursorTop,
         Self::CursorBottom,
@@ -514,6 +518,7 @@ impl Action {
         Self::CreatePr,
         Self::CommentsOverview,
         Self::OpenStats,
+        Self::CommandOutput,
         Self::CycleSort,
         Self::SubmitReview,
         Self::MoveDown,
@@ -709,6 +714,7 @@ const STATUS_DEFAULTS: &[(&str, Action)] = &[
     ("gf", Action::OpenFilePicker),
     ("B", Action::Blame),
     ("L", Action::OpenStats),
+    ("$", Action::CommandOutput),
     ("y", Action::Yank),
     ("Z", Action::SendFeedback),
     ("/", Action::Search),
