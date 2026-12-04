@@ -44,6 +44,7 @@ pub(crate) enum PrLine {
     Folded(usize),
     NoDescription,
     NoNotes,
+    EveryNoteFiltered,
 }
 
 /// A folded card keeps this many rows, so its first lines still read.
@@ -249,7 +250,12 @@ fn layout(
         },
     ));
     if shown.is_empty() {
-        lines.push((None, PrLine::NoNotes));
+        let empty = if conversation.notes.is_empty() {
+            PrLine::NoNotes
+        } else {
+            PrLine::EveryNoteFiltered
+        };
+        lines.push((None, empty));
     }
     for (index, note) in shown {
         let item = PrItem::Note(index);

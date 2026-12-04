@@ -8,11 +8,12 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use crate::app::App;
 use crate::app::file::FileHistory;
 use crate::app::rowsel::RowSelect;
+use crate::app::{App, ToggleFilter};
 use crate::keymap::Action;
 use crate::theme::Theme;
+use crate::transient::TransientKind;
 use crate::ui::Hint;
 use crate::ui::{commit_meta_spans, cursor_line, status_bar};
 
@@ -50,14 +51,17 @@ struct RowCtx<'a> {
 
 pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     let history = app.log.as_ref().and_then(|log| log.file.as_ref());
-    let (body, bar) = if let Some(file) = history {
-        let header_line = history_header(file, &app.theme);
-        let (header, body, bar) = super::screen_chrome_with_header(frame, app, HISTORY_HINTS);
-        frame.render_widget(Paragraph::new(header_line), header);
-        (body, bar)
-    } else {
-        super::screen_chrome(frame, app, HINTS)
+    let (hints, header) = match history {
+        Some(file) => (HISTORY_HINTS, Some(history_header(file, &app.theme))),
+        None => (HINTS, super::toggle_filter_header(app, app.log_filter)),
     };
+    let (body, bar) = super::screen_chrome_with(frame, app, hints, header);
+    if history.is_none()
+        && app.log.as_ref().is_some_and(|log| log.entries.is_empty())
+        && !app.log_filter.is_all()
+    {
+        super::draw_filtered_empty(frame, app, body, "commit", TransientKind::LogFilter);
+    }
 
     let search = app.search.as_ref();
     if let Some(log) = app.log.as_mut() {
@@ -324,6 +328,37 @@ mod tests {
             .draw(|frame| crate::ui::draw(frame, &mut app))
             .expect("draw");
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn a_log_filter_names_itself_above_the_log_and_an_empty_log_says_how_to_undo_it() {
+        let fixture = standard_fixture();
+        fixture.write("notes.txt", "alpha\nbeta\n");
+        fixture.commit_all("add beta note");
+        let mut app = App::new(fixture.review(), LoadedConfig::default());
+        for c in "llfM".chars() {
+            app.handle(key(c));
+        }
+        app.now_unix = newest_commit(&app) + 3661;
+        let mut terminal = Terminal::new(TestBackend::new(80, 6)).expect("terminal");
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app))
+            .expect("draw");
+        insta::assert_snapshot!(terminal.backend());
+        fixture
+            .repo
+            .config()
+            .unwrap()
+            .set_str("user.name", "reviewer")
+            .unwrap();
+        for c in "fm".chars() {
+            app.handle(key(c));
+        }
+        let content = render(&mut app).backend().to_string();
+        assert!(
+            content.contains("every commit is filtered, f to change filter"),
+            "{content}"
+        );
     }
 
     #[test]

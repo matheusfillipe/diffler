@@ -5,72 +5,6 @@
 use crate::config::{KeyPress, KeysConfig, single_press};
 use crate::keymap::{Action, render_chord};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TransientKind {
-    Commit,
-    Branch,
-    Diff,
-    Log,
-    Push,
-    Pull,
-    Fetch,
-    Stash,
-    Change,
-    Worktree,
-    PrFilter,
-}
-
-impl TransientKind {
-    /// The `[keys.<section>]` table that overrides this transient's sub-keys.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Commit => "commit",
-            Self::Branch => "branch",
-            // `[keys.diff]` is already the diff screen's keymap
-            Self::Diff => "diff_menu",
-            Self::Log => "log_menu",
-            Self::Push => "push",
-            Self::Pull => "pull",
-            Self::Fetch => "fetch",
-            Self::Stash => "stash",
-            Self::Change => "change",
-            // `[keys.worktrees]` is already the worktree screen's keymap
-            Self::Worktree => "worktree_menu",
-            Self::PrFilter => "pr_filter",
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Commit => "Commit",
-            Self::Branch => "Branch",
-            Self::Diff => "Diff against",
-            Self::Log => "Log",
-            Self::Push => "Push",
-            Self::Pull => "Pull",
-            Self::Fetch => "Fetch",
-            Self::Stash => "Stash",
-            Self::Change => "Change",
-            Self::Worktree => "Worktree",
-            Self::PrFilter => "Filter pull requests",
-        }
-    }
-
-    pub const ALL: [Self; 11] = [
-        Self::Commit,
-        Self::Branch,
-        Self::Diff,
-        Self::Log,
-        Self::Push,
-        Self::Pull,
-        Self::Fetch,
-        Self::Stash,
-        Self::Change,
-        Self::Worktree,
-        Self::PrFilter,
-    ];
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransientEntry {
     pub key: KeyPress,
@@ -286,22 +220,130 @@ const PR_FILTER_GROUPS: &[DefaultGroup] = &[
     ),
 ];
 
-impl TransientKind {
-    fn default_groups(self) -> &'static [DefaultGroup] {
-        match self {
-            Self::Commit => COMMIT_GROUPS,
-            Self::Branch => BRANCH_GROUPS,
-            Self::Diff => DIFF_GROUPS,
-            Self::Log => LOG_GROUPS,
-            Self::Push => PUSH_GROUPS,
-            Self::Pull => PULL_GROUPS,
-            Self::Stash => STASH_GROUPS,
-            Self::Fetch => FETCH_GROUPS,
-            Self::Change => CHANGE_GROUPS,
-            Self::Worktree => WORKTREE_GROUPS,
-            Self::PrFilter => PR_FILTER_GROUPS,
+/// Each toggle narrows the sidebar on its own; show all clears them.
+const FILE_FILTER_GROUPS: &[DefaultGroup] = &[(
+    "Files",
+    &[
+        ("all", "a", Action::FileFilterAll, "Show all"),
+        (
+            "untracked",
+            "u",
+            Action::FileFilterUntracked,
+            "Hide untracked",
+        ),
+        ("viewed", "v", Action::FileFilterViewed, "Hide viewed"),
+        (
+            "commented",
+            "c",
+            Action::FileFilterCommented,
+            "Show only commented",
+        ),
+    ],
+)];
+
+/// Each toggle narrows the comment list on its own; show all clears them.
+const COMMENT_FILTER_GROUPS: &[DefaultGroup] = &[(
+    "Comments",
+    &[
+        ("all", "a", Action::CommentFilterAll, "Show all"),
+        ("bots", "b", Action::ToggleBots, "Hide bots"),
+        (
+            "resolved",
+            "r",
+            Action::CommentFilterResolved,
+            "Hide resolved",
+        ),
+    ],
+)];
+
+const LOG_FILTER_GROUPS: &[DefaultGroup] = &[(
+    "Commits",
+    &[
+        ("all", "a", Action::LogFilterAll, "Show all"),
+        ("mine", "m", Action::LogFilterMine, "Show only mine"),
+        ("merges", "M", Action::LogFilterMerges, "Hide merges"),
+    ],
+)];
+
+const RUN_FILTER_GROUPS: &[DefaultGroup] = &[(
+    "Runs",
+    &[
+        ("all", "a", Action::RunFilterAll, "Show all"),
+        ("failed", "x", Action::RunFilterFailed, "Show only failed"),
+        (
+            "branch",
+            "b",
+            Action::RunFilterBranch,
+            "Show only this branch",
+        ),
+    ],
+)];
+
+/// One line per menu: its kind, its `[keys.<name>]` section, its title and its rows.
+macro_rules! menus {
+    ($($kind:ident => $name:literal, $title:literal, $groups:ident;)*) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum TransientKind {
+            $($kind,)*
         }
+
+        impl TransientKind {
+            pub const ALL: [Self; [$(stringify!($kind)),*].len()] = [$(Self::$kind,)*];
+
+            /// The `[keys.<section>]` table that overrides this transient's sub-keys.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Self::$kind => $name,)*
+                }
+            }
+
+            pub fn title(self) -> &'static str {
+                match self {
+                    $(Self::$kind => $title,)*
+                }
+            }
+
+            fn default_groups(self) -> &'static [DefaultGroup] {
+                match self {
+                    $(Self::$kind => $groups,)*
+                }
+            }
+        }
+    };
+}
+
+impl TransientKind {
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
     }
+
+    /// Whether one of this menu's rows runs `action`.
+    pub fn owns(self, action: Action) -> bool {
+        self.default_groups()
+            .iter()
+            .flat_map(|(_, entries)| entries.iter())
+            .any(|(_, _, entry, _)| *entry == action)
+    }
+}
+
+// We name these menus `diff_menu`, `log_menu` and `worktree_menu` because
+// `[keys.diff]`, `[keys.log]` and `[keys.worktrees]` are already screen tables.
+menus! {
+    Commit => "commit", "Commit", COMMIT_GROUPS;
+    Branch => "branch", "Branch", BRANCH_GROUPS;
+    Diff => "diff_menu", "Diff against", DIFF_GROUPS;
+    Log => "log_menu", "Log", LOG_GROUPS;
+    Push => "push", "Push", PUSH_GROUPS;
+    Pull => "pull", "Pull", PULL_GROUPS;
+    Fetch => "fetch", "Fetch", FETCH_GROUPS;
+    Stash => "stash", "Stash", STASH_GROUPS;
+    Change => "change", "Change", CHANGE_GROUPS;
+    Worktree => "worktree_menu", "Worktree", WORKTREE_GROUPS;
+    PrFilter => "pr_filter", "Filter pull requests", PR_FILTER_GROUPS;
+    FileFilter => "file_filter", "Filter files", FILE_FILTER_GROUPS;
+    CommentFilter => "comment_filter", "Filter comments", COMMENT_FILTER_GROUPS;
+    LogFilter => "log_filter", "Filter commits", LOG_FILTER_GROUPS;
+    RunFilter => "run_filter", "Filter CI runs", RUN_FILTER_GROUPS;
 }
 
 impl Transient {
@@ -309,7 +351,7 @@ impl Transient {
     /// falls back to the default.
     pub fn build(kind: TransientKind, keys: &KeysConfig) -> (Self, Vec<String>) {
         let section = kind.name();
-        let overrides = keys.transient(kind);
+        let overrides = keys.menu(kind);
         let mut warnings = Vec::new();
         let mut groups = Vec::new();
         for (heading, entries) in kind.default_groups() {
@@ -320,7 +362,7 @@ impl Transient {
                     continue;
                 };
                 let key = match overrides
-                    .get(*config_key)
+                    .and_then(|overrides| overrides.get(*config_key))
                     .map(|chord| (chord, single_press(chord)))
                 {
                     None => default_key,
@@ -430,6 +472,13 @@ mod tests {
 
     fn press(chord: &str) -> KeyPress {
         single_press(chord).expect("single press")
+    }
+
+    fn commit_override(keys: &mut KeysConfig, chord: &str) {
+        keys.menus
+            .entry("commit".to_owned())
+            .or_default()
+            .insert("amend".to_owned(), chord.to_owned());
     }
 
     fn transient(kind: TransientKind) -> Transient {
@@ -601,7 +650,7 @@ mod tests {
     #[test]
     fn override_remaps_a_sub_key() {
         let mut keys = KeysConfig::default();
-        keys.commit.insert("amend".to_owned(), "m".to_owned());
+        commit_override(&mut keys, "m");
         let (commit, warnings) = Transient::build(TransientKind::Commit, &keys);
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(
@@ -614,7 +663,7 @@ mod tests {
     #[test]
     fn clashing_override_warns_and_falls_back_to_the_default() {
         let mut keys = KeysConfig::default();
-        keys.commit.insert("amend".to_owned(), "c".to_owned());
+        commit_override(&mut keys, "c");
         let (commit, warnings) = Transient::build(TransientKind::Commit, &keys);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains("amend"), "{warnings:?}");

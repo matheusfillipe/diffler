@@ -327,6 +327,7 @@ impl App {
             comment.status = CommentStatus::Open;
         }
         self.after_session_change();
+        self.resettle_comments_cursor();
         self.info(if resolving {
             "comment resolved"
         } else {
@@ -416,9 +417,8 @@ impl App {
         let files: Vec<(String, String)> = match rows.get(diff.tree_cursor).map(|row| &row.node) {
             Some(TreeNode::Dir { path, .. }) => {
                 let prefix = format!("{path}/");
-                model
-                    .files
-                    .iter()
+                diff.shown_files(model, session)
+                    .map(|(_, file)| file)
                     .filter(|file| file.path.starts_with(&prefix))
                     .map(|file| (file.path.clone(), file.content_hash()))
                     .collect()

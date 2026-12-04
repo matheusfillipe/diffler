@@ -132,8 +132,11 @@ pub(super) fn draw_comments(
 
     let (mut lines, owners, cursor_line) = comment_pane_lines(ctx, diff, &rows, inner, focused);
     diff.comment_lines = owners;
-    if lines.is_empty() {
-        let dim = Style::new().fg(theme.dim).bg(surface);
+    let dim = Style::new().fg(theme.dim).bg(surface);
+    if lines.is_empty() && !ctx.session.comments.is_empty() {
+        let text = crate::ui::filtered_empty_text("comment", ctx.comment_filter_key.as_deref());
+        lines.push(Line::styled(text, dim));
+    } else if lines.is_empty() {
         lines.push(Line::styled(" no comments yet", dim));
         lines.push(Line::styled(" c to add one", dim));
     }
@@ -240,7 +243,7 @@ fn ordered_comments<'a>(
 ) -> Vec<(&'a diffler_core::session::Comment, bool)> {
     let mut ordered =
         comments_in_order(ctx.session, diff.commit_model.as_ref().or(ctx.review_model));
-    ordered.retain(|(comment, _)| !diff.bots.hides_thread(comment));
+    ordered.retain(|(comment, _)| diff.lists_comment(comment));
     ordered
 }
 

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use diffler_core::model::{DiffModel, FileDiff};
-use diffler_core::session::{CommentStatus, Session};
+use diffler_core::session::Session;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -14,8 +14,9 @@ use super::{
     HeaderCtx, RenderCtx, clip_spans, group_header_line, pad_line, pane_heading, push_right,
     sidebar_bg, sidebar_row_bg, tree_lead,
 };
+use crate::app::open_comment_count;
 use crate::app::walkthrough::stop_title;
-use crate::app::{DiffView, Pane};
+use crate::app::{DiffView, Pane, ToggleFilter};
 use crate::config::FileLayout;
 use crate::theme::Theme;
 use crate::tree::{Bucket, TreeNode};
@@ -60,6 +61,18 @@ pub(super) fn draw_sidebar(
     // we style only the visible slice since the tree can be far taller than the pane
     let height = inner.height.max(1) as usize;
     let rows = diff.tree_rows(model, session);
+    let filtered_empty = !diff.filter.is_all()
+        && !diff.lists_stops(session)
+        && !model.files.iter().any(|file| diff.shows(session, file));
+    if filtered_empty {
+        let text = crate::ui::filtered_empty_text("file", ctx.file_filter_key.as_deref());
+        frame.render_widget(
+            Paragraph::new(Line::styled(text, theme.dim_style()))
+                .wrap(ratatui::widgets::Wrap { trim: false }),
+            inner,
+        );
+        return;
+    }
     let stat = GroupStat::collect(diff, model, session);
     let scroll =
         crate::ui::scroll_to_cursor(diff.tree_cursor, diff.sidebar_scroll, height, rows.len());
@@ -216,20 +229,6 @@ fn base_name(path: &str) -> String {
     path.rsplit('/').next().unwrap_or(path).to_owned()
 }
 
-pub(super) fn open_comment_count(
-    session: &Session,
-    bots: &crate::app::bots::BotFilter,
-    path: &str,
-) -> usize {
-    session
-        .comments
-        .iter()
-        .filter(|c| {
-            c.anchor.file == path && c.status != CommentStatus::Resolved && !bots.hides_thread(c)
-        })
-        .count()
-}
-
 /// Each sidebar group's `(added, deleted)` totals, from one pass over the model
 /// per frame, since a header row knows its name and not its members.
 #[derive(Default)]
@@ -241,7 +240,7 @@ struct GroupStat {
 impl GroupStat {
     fn collect(diff: &DiffView, model: &DiffModel, session: &Session) -> Self {
         let mut stat = Self::default();
-        for file in &model.files {
+        for (_, file) in diff.shown_files(model, session) {
             let (added, deleted) = file.diffstat();
             let viewed = session.is_viewed(&file.path, &file.content_hash());
             let tally = |slot: &mut (usize, usize)| {
@@ -864,6 +863,27 @@ mod tests {
         assert!(
             !content.contains("f01.txt"),
             "top rows scrolled off: {content}"
+        );
+    }
+
+    #[test]
+    fn a_file_filter_names_itself_above_the_screen_and_an_empty_sidebar_says_how_to_undo_it() {
+        let (_fixture, mut app) = diff_app();
+        for c in "fu".chars() {
+            app.handle(key(c));
+        }
+        insta::assert_snapshot!(render(&mut app).backend());
+        for c in "fc".chars() {
+            app.handle(key(c));
+        }
+        let content = render(&mut app).backend().to_string();
+        assert!(
+            content.contains("no untracked · commented only"),
+            "the header names both filters: {content}"
+        );
+        assert!(
+            content.contains(" every file is filtered, f to") && content.contains("change filter "),
+            "the empty sidebar names the key: {content}"
         );
     }
 

@@ -8,6 +8,7 @@ use ratatui::widgets::Paragraph;
 
 use crate::app::App;
 use crate::keymap::Action;
+use crate::transient::TransientKind;
 use crate::ui::Hint;
 
 const HINTS: &[Hint] = &[
@@ -17,7 +18,8 @@ const HINTS: &[Hint] = &[
 ];
 
 pub(super) fn draw(frame: &mut Frame<'_>, app: &mut App) {
-    let (body, bar) = super::screen_chrome(frame, app, HINTS);
+    let header = super::toggle_filter_header(app, app.run_filter);
+    let (body, bar) = super::screen_chrome_with(frame, app, HINTS, header);
     draw_list(frame, app, body);
     frame.render_widget(Paragraph::new(super::status_bar(app, bar.width)), bar);
 }
@@ -46,13 +48,18 @@ fn draw_list(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         );
         return;
     }
+    let listed = app.listed_runs().len();
+    if listed == 0 {
+        super::draw_filtered_empty(frame, app, area, "run", TransientKind::RunFilter);
+        return;
+    }
     let height = area.height.max(1) as usize;
-    let scroll =
-        super::scroll_to_cursor(app.runs_selected(), app.runs_scroll, height, app.runs.len());
+    let scroll = super::scroll_to_cursor(app.runs_selected(), app.runs_scroll, height, listed);
     app.runs_scroll = scroll;
+    let app = &*app;
     let rows: Vec<Line<'static>> = app
-        .runs
-        .iter()
+        .listed_runs()
+        .into_iter()
         .enumerate()
         .skip(scroll)
         .take(height)
@@ -174,6 +181,35 @@ mod tests {
         };
         assert!(banded(1), "the selected row bands edge to edge");
         assert!(!banded(2), "its neighbour keeps the plain surface");
+    }
+
+    #[test]
+    fn a_runs_filter_names_itself_above_the_list_and_an_empty_list_says_how_to_undo_it() {
+        let fixture = standard_fixture();
+        let mut app = App::new(fixture.review(), LoadedConfig::default());
+        app.push_screen(crate::app::Screen::Runs);
+        app.runs = vec![
+            run("CI", "main", "abc1234def", JobStatus::Ok),
+            run("Release", "feature/x", "9988776655", JobStatus::Failed),
+        ];
+        app.apply_run_filter_action(Action::RunFilterFailed);
+        let backend = TestBackend::new(80, 6);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        terminal.draw(|f| draw(f, &mut app)).expect("draw");
+        insta::assert_snapshot!(terminal.backend());
+        app.runs.truncate(1);
+        terminal.draw(|f| draw(f, &mut app)).expect("draw");
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(
+            text.contains("every run is filtered, f to change filter"),
+            "{text}"
+        );
     }
 
     #[test]

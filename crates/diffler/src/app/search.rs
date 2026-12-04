@@ -31,12 +31,20 @@ impl App {
         if let Some(s) = self.search.as_mut() {
             edit(s);
         }
-        let rows = self.focused_search_rows();
-        if let Some(s) = self.search.as_mut() {
-            s.recompute(&rows);
-        }
+        self.search_rows_changed();
         if let Some(row) = self.search.as_ref().and_then(Search::current_row) {
             self.focus_searched_row(row);
+        }
+    }
+
+    /// Rematch the search against the focused list after its rows changed.
+    pub(crate) fn search_rows_changed(&mut self) {
+        if self.search.is_none() {
+            return;
+        }
+        let rows = self.focused_search_rows();
+        if let Some(search) = self.search.as_mut() {
+            search.recompute(&rows);
         }
     }
 
@@ -174,8 +182,8 @@ impl App {
             }),
             Screen::Diff => self.diff_search_rows(),
             Screen::Runs => self
-                .runs
-                .iter()
+                .listed_runs()
+                .into_iter()
                 .enumerate()
                 .map(|(i, run)| (i, format!("{} {}", run.name, run.title)))
                 .collect(),

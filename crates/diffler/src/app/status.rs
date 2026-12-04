@@ -1542,8 +1542,9 @@ impl App {
             }
             Row::WorktreesHeader { .. } => self.open_worktrees(),
             Row::CiRun { index, .. } => {
-                self.runs_cursor = *index;
-                self.open_selected_run();
+                if let Some(run) = self.runs.get(*index).cloned() {
+                    self.open_run(&run);
+                }
             }
             Row::CiHeader { .. } => self.open_runs(),
             Row::RecentHeader { .. } => self.open_log(false),

@@ -1,0 +1,10 @@
+---
+source: crates/diffler/src/ui/log.rs
+expression: terminal.backend()
+---
+" <cr> open commit · V select range · ]/[ step branch tips · ? help              "
+"  no merges   f change filter                                                   "
+"▌ d9516cb [HEAD → main] add beta note                                  test  1h "
+"  c1ac28f initial commit                                               test  1h "
+"                                                                                "
+" LOG  fixture@main · mcp off                                                    "

@@ -212,6 +212,18 @@
 # blame = "B"
 # open = "<cr>"
 # refresh = "<c-r>"
+# file_filter = "f"       # prefix key: the [keys.file_filter] menu, or [keys.comment_filter] on the comment list
+
+[keys.file_filter]
+# all = "a"               # every file
+# untracked = "u"         # press again to show untracked files
+# viewed = "v"            # press again to show viewed files
+# commented = "c"         # only files with open comments
+
+[keys.comment_filter]
+# all = "a"               # every comment, bots and resolved ones too
+# bots = "b"              # the same toggle as toggle_bots
+# resolved = "r"          # press again to show resolved comments
 
 [keys.log]
 # visual_select = "V"
@@ -223,6 +235,17 @@
 # open_file_picker = "gf"
 # refresh = "<c-r>"
 # change = "c"             # prefix: jj verbs on the commit under the cursor
+# log_filter = "f"         # prefix key: the [keys.log_filter] menu, or [keys.run_filter] on the CI runs list
+
+[keys.log_filter]
+# all = "a"                # every commit
+# mine = "m"               # only commits whose author is your user.name
+# merges = "M"             # press again to show merge commits
+
+[keys.run_filter]
+# all = "a"                # every CI run
+# failed = "x"             # only failed runs
+# branch = "b"             # only runs of the checked-out branch
 
 # The whole-file view, reached with the file picker or by blaming a file.
 [keys.file]
@@ -305,6 +328,7 @@
 # switch_theme = "T"
 # toggle_bots = "H"
 # refresh = "<c-r>"
+# comment_filter = "f"    # prefix key: the [keys.comment_filter] menu
 
 [keys.worktrees]
 # open = "<cr>"           # open the worktree as a tab

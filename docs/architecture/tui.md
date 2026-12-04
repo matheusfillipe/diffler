@@ -107,6 +107,23 @@ puts it all back. The members come from the grouping, never from the rows, so
 a folded Generated marks the files it hides. `u` hunts the next unviewed anywhere, reading
 `DiffView::display_order`, the same order with nothing folded. Both read the
 sidebar's order, since the diff's file order is a different order on screen.
+`f` opens the file filter (`FileFilter`): hide untracked, hide viewed, or
+show only files with open comments. The tree, review and kinds layouts all
+build from `DiffView::shown_files`, so every walk above skips what it hides;
+the walkthrough lists stops and ignores it. It only changes what the sidebar
+lists: comments, viewed marks and MCP see every file. A line above the screen
+names what it hides, and when it hides the open file we move to the nearest
+file still shown.
+
+Every list with something to filter takes `f`: the file sidebar, the comment
+list (`CommentFilter`: bots and resolved), the PR page's conversation, the log
+(`LogFilter`: your commits, merges) and the CI runs (`RunFilter`: failed, this
+branch). The diff screen and the log keymap each hold one `f` prefix for two
+lists, so `App::menu_in_view` opens the menu of the focused pane or the screen
+on top, and the palette and help list that menu. A toggle filter implements
+`ToggleFilter`, which gives it the show-all entry, the which-key marks and the
+header text. The log drops its graph while filtered, since its lanes would
+join commits the filter hides, and a file's history ignores the filter.
 We ask the terminal for clicks, drags and SGR coordinates only
 (`set_mouse_capture`), the modes every multiplexer forwards. A click
 selects a row; on the status screen and in the diff file sidebar it also

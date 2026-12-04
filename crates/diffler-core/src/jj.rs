@@ -1032,6 +1032,12 @@ impl Vcs for JjVcs {
         self.git.remotes()
     }
 
+    fn user_name(&self) -> Option<String> {
+        self.run(&["config", "get", "user.name"])
+            .ok()
+            .filter(|name| !name.is_empty())
+    }
+
     fn set_diff_algorithm(&self, algorithm: DiffAlgorithm, indent_heuristic: bool) {
         self.git.set_diff_algorithm(algorithm, indent_heuristic);
     }

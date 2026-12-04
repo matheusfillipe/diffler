@@ -4,7 +4,7 @@ expression: terminal.backend()
 ---
 " <cr> open · D review diff · b checkout · w open in a worktree · ? help         "
 "  mine   f change filter                                                        "
-"  no pull requests match, f to change filter                                    "
+" every pull request is filtered, f to change filter                             "
 "                                                                                "
 "                                                                                "
 " PRS  fixture@main · mcp off · 3 files, 0 viewed                                "

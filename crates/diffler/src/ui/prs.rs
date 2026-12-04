@@ -24,54 +24,27 @@ const HINTS: &[Hint] = &[
 ];
 
 pub(super) fn draw(frame: &mut Frame<'_>, app: &mut App) {
-    let (body, bar) = if app.pr_filter.is_all() {
-        super::screen_chrome(frame, app, HINTS)
-    } else {
-        let (header, body, bar) = super::screen_chrome_with_header(frame, app, HINTS);
-        frame.render_widget(Paragraph::new(filter_line(app)), header);
-        (body, bar)
-    };
+    let header = (!app.pr_filter.is_all())
+        .then(|| super::filter_header(app, &app.pr_filter.describe(), TransientKind::PrFilter));
+    let (body, bar) = super::screen_chrome_with(frame, app, HINTS, header);
     draw_list(frame, app, body);
     frame.render_widget(Paragraph::new(super::status_bar(app, bar.width)), bar);
-}
-
-/// The key that opens the filter menu, as the keymap binds it.
-fn filter_chord(app: &App) -> String {
-    app.active_keymap()
-        .prefix_chord(TransientKind::PrFilter)
-        .unwrap_or_default()
-}
-
-fn filter_line(app: &App) -> Line<'static> {
-    let mut spans = vec![Span::styled(
-        format!("  {}  ", app.pr_filter.describe().join(" · ")),
-        app.theme.dim_style(),
-    )];
-    spans.extend(
-        super::hint_line(
-            app,
-            &[Hint::Prefix(TransientKind::PrFilter, "change filter")],
-        )
-        .spans,
-    );
-    Line::from(spans)
 }
 
 fn draw_list(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let prs = app.listed_prs();
     if prs.is_empty() {
-        let text = if app.pr_filter.is_all() || !app.listed_prs_loaded() {
-            "  no open pull requests…".to_owned()
+        if app.pr_filter.is_all() || !app.listed_prs_loaded() {
+            frame.render_widget(
+                Paragraph::new(Line::styled(
+                    "  no open pull requests…",
+                    app.theme.dim_style(),
+                )),
+                area,
+            );
         } else {
-            format!(
-                "  no pull requests match, {} to change filter",
-                filter_chord(app)
-            )
-        };
-        frame.render_widget(
-            Paragraph::new(Line::styled(text, app.theme.dim_style())),
-            area,
-        );
+            super::draw_filtered_empty(frame, app, area, "pull request", TransientKind::PrFilter);
+        }
         return;
     }
     let height = area.height.max(1) as usize;

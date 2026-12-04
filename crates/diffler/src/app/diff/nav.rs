@@ -566,9 +566,15 @@ impl App {
             Some(TreeNode::File { index, .. }) => {
                 let index = *index;
                 diff.select(index, review);
-                // select() re-seats the tree cursor onto the selected file row
-                // via ensure_rows; restore the explicit target so it stays put
-                diff.tree_cursor = target;
+                // we find the file's row again, since leaving a file the filter
+                // hides drops that file's row and shifts the rows below it
+                let rows = sidebar_rows(diff, review);
+                let is_file = |row: &TreeRow| matches!(row.node, TreeNode::File { index: at, .. } if at == index);
+                diff.tree_cursor = if rows.get(target).is_some_and(is_file) {
+                    target
+                } else {
+                    rows.iter().position(is_file).unwrap_or(target)
+                };
             }
             Some(TreeNode::Stop { index }) => {
                 let index = *index;

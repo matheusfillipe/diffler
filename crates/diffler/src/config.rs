@@ -286,8 +286,6 @@ pub struct KeysConfig {
     pub status: BTreeMap<String, String>,
     pub diff: BTreeMap<String, String>,
     pub log: BTreeMap<String, String>,
-    /// Configs written as `[keys.logs]` still load.
-    #[serde(alias = "logs")]
     pub ci_log: BTreeMap<String, String>,
     pub graph: BTreeMap<String, String>,
     pub prs: BTreeMap<String, String>,
@@ -296,34 +294,42 @@ pub struct KeysConfig {
     pub stats: BTreeMap<String, String>,
     pub worktrees: BTreeMap<String, String>,
     pub tabs: BTreeMap<String, String>,
-    pub commit: BTreeMap<String, String>,
-    pub branch: BTreeMap<String, String>,
-    pub diff_menu: BTreeMap<String, String>,
-    pub log_menu: BTreeMap<String, String>,
-    pub push: BTreeMap<String, String>,
-    pub pull: BTreeMap<String, String>,
-    pub fetch: BTreeMap<String, String>,
-    pub stash: BTreeMap<String, String>,
-    pub change: BTreeMap<String, String>,
-    pub worktree_menu: BTreeMap<String, String>,
-    pub pr_filter: BTreeMap<String, String>,
+    /// Every menu's table, keyed by its `TransientKind::name`.
+    #[serde(flatten)]
+    pub menus: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl KeysConfig {
-    pub fn transient(&self, kind: crate::transient::TransientKind) -> &BTreeMap<String, String> {
-        match kind {
-            crate::transient::TransientKind::Commit => &self.commit,
-            crate::transient::TransientKind::Branch => &self.branch,
-            crate::transient::TransientKind::Diff => &self.diff_menu,
-            crate::transient::TransientKind::Log => &self.log_menu,
-            crate::transient::TransientKind::Push => &self.push,
-            crate::transient::TransientKind::Pull => &self.pull,
-            crate::transient::TransientKind::Fetch => &self.fetch,
-            crate::transient::TransientKind::Stash => &self.stash,
-            crate::transient::TransientKind::Change => &self.change,
-            crate::transient::TransientKind::Worktree => &self.worktree_menu,
-            crate::transient::TransientKind::PrFilter => &self.pr_filter,
-        }
+    pub fn menu(&self, kind: crate::transient::TransientKind) -> Option<&BTreeMap<String, String>> {
+        self.menus.get(kind.name())
+    }
+
+    /// The table a `[keys.<section>]` header names, with its canonical name.
+    fn section_mut(
+        &mut self,
+        section: &str,
+    ) -> Option<(&'static str, &mut BTreeMap<String, String>)> {
+        let screen = match section {
+            "status" => ("status", &mut self.status),
+            "diff" => ("diff", &mut self.diff),
+            "log" => ("log", &mut self.log),
+            "ci_log" | "logs" => ("ci_log", &mut self.ci_log),
+            "graph" => ("graph", &mut self.graph),
+            "prs" => ("prs", &mut self.prs),
+            "pr" => ("pr", &mut self.pr),
+            "file" => ("file", &mut self.file),
+            "stats" => ("stats", &mut self.stats),
+            "worktrees" => ("worktrees", &mut self.worktrees),
+            "tabs" => ("tabs", &mut self.tabs),
+            _ => {
+                let kind = crate::transient::TransientKind::from_name(section)?;
+                return Some((
+                    kind.name(),
+                    self.menus.entry(kind.name().to_owned()).or_default(),
+                ));
+            }
+        };
+        Some(screen)
     }
 }
 
@@ -536,7 +542,8 @@ struct PartialConfig {
     prs: PartialPrs,
     classify: ClassifyConfig,
     syntax: BTreeMap<String, String>,
-    keys: KeysConfig,
+    // we read raw values so a mistyped key section warns without aborting the parse
+    keys: toml::Table,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -904,56 +911,43 @@ fn apply_layer(
         config.syntax.insert(glob, language);
     }
 
-    let key_sections = [
-        (layer.keys.status, &mut config.keys.status, "status"),
-        (layer.keys.diff, &mut config.keys.diff, "diff"),
-        (layer.keys.log, &mut config.keys.log, "log"),
-        (layer.keys.ci_log, &mut config.keys.ci_log, "ci_log"),
-        (layer.keys.graph, &mut config.keys.graph, "graph"),
-        (layer.keys.prs, &mut config.keys.prs, "prs"),
-        (layer.keys.pr, &mut config.keys.pr, "pr"),
-        (layer.keys.file, &mut config.keys.file, "file"),
-        (layer.keys.stats, &mut config.keys.stats, "stats"),
-        (
-            layer.keys.worktrees,
-            &mut config.keys.worktrees,
-            "worktrees",
-        ),
-        (layer.keys.tabs, &mut config.keys.tabs, "tabs"),
-        (layer.keys.commit, &mut config.keys.commit, "commit"),
-        (layer.keys.branch, &mut config.keys.branch, "branch"),
-        (
-            layer.keys.diff_menu,
-            &mut config.keys.diff_menu,
-            "diff_menu",
-        ),
-        (layer.keys.log_menu, &mut config.keys.log_menu, "log_menu"),
-        (layer.keys.push, &mut config.keys.push, "push"),
-        (layer.keys.pull, &mut config.keys.pull, "pull"),
-        (layer.keys.fetch, &mut config.keys.fetch, "fetch"),
-        (layer.keys.stash, &mut config.keys.stash, "stash"),
-        (layer.keys.change, &mut config.keys.change, "change"),
-        (
-            layer.keys.worktree_menu,
-            &mut config.keys.worktree_menu,
-            "worktree_menu",
-        ),
-        (
-            layer.keys.pr_filter,
-            &mut config.keys.pr_filter,
-            "pr_filter",
-        ),
-    ];
-    for (entries, target, section) in key_sections {
-        for (action, chord) in entries {
-            let key_path = format!("keys.{section}.{action}");
-            if let Err(err) = parse_chord(&chord) {
-                warnings.push(format!("invalid chord \"{chord}\" for {key_path}: {err}"));
-                continue;
-            }
-            origins.insert(key_path, origin.clone());
-            target.insert(action, chord);
+    for (section, value) in layer.keys {
+        let Some((section, target)) = config.keys.section_mut(&section) else {
+            warnings.push(format!("{origin}: unknown key `keys.{section}`"));
+            continue;
+        };
+        let toml::Value::Table(entries) = value else {
+            warnings.push(format!(
+                "{origin}: keys.{section} takes a table of action = \"chord\""
+            ));
+            continue;
+        };
+        merge_keys(entries, target, section, origin, origins, warnings);
+    }
+}
+
+fn merge_keys(
+    entries: toml::Table,
+    target: &mut BTreeMap<String, String>,
+    section: &str,
+    origin: &Origin,
+    origins: &mut BTreeMap<String, Origin>,
+    warnings: &mut Vec<String>,
+) {
+    for (action, value) in entries {
+        let key_path = format!("keys.{section}.{action}");
+        let toml::Value::String(chord) = value else {
+            warnings.push(format!(
+                "{origin}: {key_path} takes a chord string like \"<c-k>\""
+            ));
+            continue;
+        };
+        if let Err(err) = parse_chord(&chord) {
+            warnings.push(format!("invalid chord \"{chord}\" for {key_path}: {err}"));
+            continue;
         }
+        origins.insert(key_path, origin.clone());
+        target.insert(action, chord);
     }
 }
 
@@ -1190,12 +1184,7 @@ mod tests {
         assert!(config.keys.status.is_empty());
         assert!(config.keys.diff.is_empty());
         assert!(config.keys.log.is_empty());
-        assert!(config.keys.commit.is_empty());
-        assert!(config.keys.branch.is_empty());
-        assert!(config.keys.log_menu.is_empty());
-        assert!(config.keys.push.is_empty());
-        assert!(config.keys.pull.is_empty());
-        assert!(config.keys.fetch.is_empty());
+        assert!(config.keys.menus.is_empty());
     }
 
     #[test]
@@ -1362,6 +1351,46 @@ mod tests {
             Origin::Project(project)
         );
         assert!(loaded.warnings.is_empty());
+    }
+
+    #[test]
+    fn a_menu_table_loads_by_name_and_an_unknown_one_warns() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project.toml");
+        fs::write(
+            &project,
+            "[keys.file_filter]\nviewed = \"x\"\n[keys.no_such_menu]\namend = \"m\"\n",
+        )
+        .unwrap();
+        let loaded = load_layers(None, Some(&project), &CliOverrides::default()).unwrap();
+        let file_filter = loaded
+            .config
+            .keys
+            .menu(crate::transient::TransientKind::FileFilter)
+            .unwrap();
+        assert_eq!(file_filter["viewed"], "x");
+        assert!(!loaded.config.keys.menus.contains_key("no_such_menu"));
+        assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+        assert!(
+            loaded.warnings[0].contains("unknown key `keys.no_such_menu`"),
+            "{:?}",
+            loaded.warnings
+        );
+    }
+
+    #[test]
+    fn a_mistyped_key_entry_warns_and_the_rest_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project.toml");
+        fs::write(
+            &project,
+            "[keys]\nquit = \"Q\"\n[keys.status]\nstage = 1\nquit = \"Q\"\n",
+        )
+        .unwrap();
+        let loaded = load_layers(None, Some(&project), &CliOverrides::default()).unwrap();
+        assert_eq!(loaded.config.keys.status["quit"], "Q");
+        assert!(!loaded.config.keys.status.contains_key("stage"));
+        assert_eq!(loaded.warnings.len(), 2, "{:?}", loaded.warnings);
     }
 
     #[test]
@@ -1835,7 +1864,7 @@ mod tests {
             let (built_in, _) = crate::transient::Transient::build(kind, &KeysConfig::default());
             assert_eq!(documented, built_in, "{}", kind.name());
             assert_eq!(
-                keys.transient(kind).len(),
+                keys.menu(kind).map_or(0, BTreeMap::len),
                 built_in.flat_entries().count(),
                 "the {} menu documents a different number of rows than it has",
                 kind.name()

@@ -13,9 +13,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
 use super::cards::{comment_row_line, composer_row_line, summary_row_line};
-use super::sidebar::open_comment_count;
 use super::{RenderCtx, RowState, pad_line, pane_heading};
 use crate::app::composer::Composer;
+use crate::app::open_comment_count;
 use crate::app::rowsel::RowSelect;
 use crate::app::walkthrough::Block as WalkthroughBlock;
 use crate::app::{

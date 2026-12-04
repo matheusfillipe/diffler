@@ -27,7 +27,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::{App, BranchAction, Modal, Screen, Severity, ShownActivity, fuzzy};
+use crate::app::{App, BranchAction, Modal, Screen, Severity, ShownActivity, ToggleFilter, fuzzy};
 use crate::keymap::{Action, render_chord};
 use crate::theme::Theme;
 use crate::transient::TransientKind;
@@ -181,6 +181,64 @@ pub(super) fn screen_chrome_with_header(
     .areas(area);
     frame.render_widget(Paragraph::new(hint_line(app, hints)), hint);
     (header, body, bar)
+}
+
+/// [`screen_chrome`], with `header` drawn under the hint line when there is one.
+pub(super) fn screen_chrome_with(
+    frame: &mut Frame<'_>,
+    app: &App,
+    hints: &[Hint],
+    header: Option<Line<'static>>,
+) -> (Rect, Rect) {
+    let Some(line) = header else {
+        return screen_chrome(frame, app, hints);
+    };
+    let (header, body, bar) = screen_chrome_with_header(frame, app, hints);
+    frame.render_widget(Paragraph::new(line), header);
+    (body, bar)
+}
+
+/// What an empty list says when its filter hides every row.
+pub(super) fn filtered_empty_text(what: &str, key: Option<&str>) -> String {
+    match key {
+        Some(key) => format!(" every {what} is filtered, {key} to change filter"),
+        None => format!(" every {what} is filtered, run show all from the palette"),
+    }
+}
+
+/// Fill `area` with what an empty list says when `menu`'s filter hides every row.
+pub(super) fn draw_filtered_empty(
+    frame: &mut Frame<'_>,
+    app: &App,
+    area: Rect,
+    what: &str,
+    menu: TransientKind,
+) {
+    let text = filtered_empty_text(what, app.menu_chord(menu).as_deref());
+    frame.render_widget(
+        Paragraph::new(Line::styled(text, app.theme.dim_style())),
+        area,
+    );
+}
+
+/// [`filter_header`] for a toggle filter, `None` while it shows everything.
+pub(super) fn toggle_filter_header<F: ToggleFilter>(app: &App, filter: F) -> Option<Line<'static>> {
+    (!filter.is_all()).then(|| filter_header(app, &filter.describe(), F::MENU))
+}
+
+/// The header a filtered list shows: what the filter keeps, then the key that changes it.
+pub(super) fn filter_header(
+    app: &App,
+    parts: &[impl AsRef<str>],
+    menu: TransientKind,
+) -> Line<'static> {
+    let described: Vec<&str> = parts.iter().map(AsRef::as_ref).collect();
+    let mut spans = vec![Span::styled(
+        format!("  {}  ", described.join(" · ")),
+        app.theme.dim_style(),
+    )];
+    spans.extend(hint_line(app, &[Hint::Prefix(menu, "change filter")]).spans);
+    Line::from(spans)
 }
 
 pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
@@ -485,13 +543,7 @@ fn help_entries(app: &App) -> Vec<(String, String)> {
         .iter()
         .map(|(chord, action)| (render_chord(chord), action.label().to_owned()))
         .collect();
-    for kind in TransientKind::ALL {
-        let Some(prefix) = keymap
-            .prefix_chord(kind)
-            .filter(|_| app.offers_transient(kind))
-        else {
-            continue;
-        };
+    for (prefix, kind) in app.reachable_menus() {
         entries.push((prefix, format!("{} …", kind.title())));
         for (key, entry) in app.transient(kind).flat_entries() {
             entries.push((format!("  {key}"), entry.label.to_owned()));
@@ -743,7 +795,7 @@ pub(super) fn hint_line(app: &App, items: &[Hint]) -> Line<'static> {
                 }
             }
             Hint::Prefix(kind, label) => {
-                if let Some(chord) = keymap.prefix_chord(*kind) {
+                if let Some(chord) = app.menu_chord(*kind) {
                     parts.push((chord, label));
                 }
             }
@@ -1031,6 +1083,40 @@ fn mode_chip(app: &App) -> String {
     }
 }
 
+/// The status bar's word on comments the reader cannot see, with the key that shows them.
+fn comment_notices(app: &App) -> Vec<Span<'static>> {
+    let theme = &app.theme;
+    let on_panel = |fg| Style::new().fg(fg).bg(theme.panel);
+    let mut spans = Vec::new();
+    let outside = if app.screen() == Screen::Diff {
+        app.comments_outside_diff()
+    } else {
+        0
+    };
+    if outside > 0 {
+        let noun = if outside == 1 { "comment" } else { "comments" };
+        spans.push(Span::styled(
+            format!(
+                " · {outside} {noun} outside the diff, {} to list",
+                app.key_text(Action::CommentsOverview)
+            ),
+            on_panel(theme.warn_fg),
+        ));
+    }
+    let hidden = app.hidden_bot_count();
+    if hidden > 0 {
+        let noun = if hidden == 1 { "comment" } else { "comments" };
+        spans.push(Span::styled(
+            format!(
+                " · {hidden} bot {noun} hidden, {} to show",
+                app.key_text(Action::ToggleBots)
+            ),
+            on_panel(theme.dim),
+        ));
+    }
+    spans
+}
+
 pub(super) fn status_bar(app: &App, width: u16) -> Line<'static> {
     let theme = &app.theme;
     let on_panel = |fg| Style::new().fg(fg).bg(theme.panel);
@@ -1059,26 +1145,7 @@ pub(super) fn status_bar(app: &App, width: u16) -> Line<'static> {
         };
         spans.push(Span::styled(text, on_panel(theme.dim)));
     }
-    let outside = if app.screen() == Screen::Diff {
-        app.comments_outside_diff()
-    } else {
-        0
-    };
-    if outside > 0 {
-        let noun = if outside == 1 { "comment" } else { "comments" };
-        spans.push(Span::styled(
-            format!(" · {outside} {noun} outside the diff, C to list"),
-            on_panel(theme.warn_fg),
-        ));
-    }
-    let hidden = app.hidden_bot_count();
-    if hidden > 0 {
-        let noun = if hidden == 1 { "comment" } else { "comments" };
-        spans.push(Span::styled(
-            format!(" · {hidden} bot {noun} hidden, H to show"),
-            on_panel(theme.dim),
-        ));
-    }
+    spans.extend(comment_notices(app));
     let mut tail = Vec::new();
     if let Some(search) = &app.search {
         let (i, n) = search.count();

@@ -480,6 +480,8 @@ pub trait Vcs: Send {
     fn workdir(&self) -> Result<PathBuf, VcsError>;
     fn remote_url(&self, name: &str) -> Result<Option<String>, VcsError>;
     fn remotes(&self) -> Result<Vec<String>, VcsError>;
+    /// The name this repo writes as the author of new commits.
+    fn user_name(&self) -> Option<String>;
 
     /// Set the line-diff algorithm for every later diff of this instance.
     fn set_diff_algorithm(&self, algorithm: DiffAlgorithm, indent_heuristic: bool);

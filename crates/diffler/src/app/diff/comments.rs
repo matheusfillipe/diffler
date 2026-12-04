@@ -7,7 +7,50 @@ use diffler_core::session::CommentStatus;
 use diffler_core::source::ReviewSource;
 
 use super::{DiffRow, DiffView, Pane};
-use crate::app::App;
+use crate::app::toggle_filter::{Toggle, ToggleFilter};
+use crate::app::{App, Screen};
+use crate::keymap::Action;
+use crate::transient::TransientKind;
+
+/// What the comment lists hide. Resolved threads stay in the diff, where
+/// they mark the code they talk about.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CommentFilter {
+    hide_bots: bool,
+    hide_resolved: bool,
+}
+
+impl ToggleFilter for CommentFilter {
+    const MENU: TransientKind = TransientKind::CommentFilter;
+    const ALL: Action = Action::CommentFilterAll;
+    const TOGGLES: &'static [Toggle<Self>] = &[
+        (
+            Action::ToggleBots,
+            |filter| &mut filter.hide_bots,
+            "no bots",
+        ),
+        (
+            Action::CommentFilterResolved,
+            |filter| &mut filter.hide_resolved,
+            "no resolved",
+        ),
+    ];
+
+    fn declines(self, app: &App, action: Action) -> Option<&'static str> {
+        (action == Action::CommentFilterResolved && app.screen() == Screen::Pr)
+            .then_some("open the PR's files to hide resolved threads")
+    }
+}
+
+impl DiffView {
+    /// Whether the comment list shows `comment`, which the pane draws and the
+    /// cursor indexes alike.
+    pub(crate) fn lists_comment(&self, comment: &diffler_core::session::Comment) -> bool {
+        let hidden_resolved =
+            self.hide_resolved_comments && comment.status == CommentStatus::Resolved;
+        !hidden_resolved && !self.bots.hides_thread(comment)
+    }
+}
 
 /// The comments pane's groupings, cycled by `t` while it holds focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,7 +270,7 @@ impl App {
         let mut ordered: Vec<&diffler_core::session::Comment> = session
             .comments
             .iter()
-            .filter(|comment| !diff.bots.hides_thread(comment))
+            .filter(|comment| diff.lists_comment(comment))
             .collect();
         ordered.sort_by_key(|comment| {
             (
@@ -260,6 +303,58 @@ impl App {
             })
             .collect();
         group_comment_rows(&facts, diff.comment_grouping, &diff.comment_folds)
+    }
+
+    /// The comment filter of the list in view. A PR page's conversation has no
+    /// resolved state, so the diff's resolved filter never applies there.
+    pub(crate) fn comment_filter(&self) -> CommentFilter {
+        let on_pr_page = self.screen() == Screen::Pr;
+        CommentFilter {
+            hide_bots: self.hides_bots(),
+            hide_resolved: !on_pr_page
+                && self
+                    .diff
+                    .as_ref()
+                    .is_some_and(|diff| diff.hide_resolved_comments),
+        }
+    }
+
+    pub(crate) fn apply_comment_filter_action(&mut self, action: Action) {
+        let Some(filter) = self.toggled(self.comment_filter(), action) else {
+            return;
+        };
+        if filter.hide_bots != self.hides_bots() {
+            self.set_hide_bots(filter.hide_bots);
+        }
+        let selected = self.selected_comment_id();
+        let on_pr_page = self.screen() == Screen::Pr;
+        if let Some(diff) = self.diff.as_mut().filter(|_| !on_pr_page) {
+            diff.hide_resolved_comments = filter.hide_resolved;
+        }
+        self.relist_comments(selected);
+    }
+
+    /// Keep the comment cursor on `selected` after the list's rows changed,
+    /// else on a row still in range, and rematch the search.
+    pub(crate) fn relist_comments(&mut self, selected: Option<String>) {
+        let rows = self.comment_rows();
+        let row = selected.and_then(|id| {
+            rows.iter().position(
+                |row| matches!(row, CommentPaneRow::Item { id: listed, .. } if *listed == id),
+            )
+        });
+        if let Some(diff) = self.diff.as_mut() {
+            diff.comments_cursor =
+                row.unwrap_or_else(|| diff.comments_cursor.min(rows.len().saturating_sub(1)));
+        }
+        let comments_focused = self
+            .diff
+            .as_ref()
+            .is_some_and(|diff| diff.focus == Pane::Comments);
+        if self.screen() == Screen::Diff && comments_focused {
+            self.seat_cursor_on_selected_comment();
+        }
+        self.search_rows_changed();
     }
 
     pub(crate) fn toggle_comments_sidebar(&mut self) {

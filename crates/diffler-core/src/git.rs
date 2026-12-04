@@ -1222,6 +1222,10 @@ impl Vcs for GitVcs {
         Ok(names)
     }
 
+    fn user_name(&self) -> Option<String> {
+        self.repo.config().ok()?.get_string("user.name").ok()
+    }
+
     fn set_diff_algorithm(&self, algorithm: DiffAlgorithm, indent_heuristic: bool) {
         self.algorithm.set(algorithm);
         self.indent_heuristic.set(indent_heuristic);

@@ -34,6 +34,7 @@ mod status;
 mod suggestion;
 pub mod tabs;
 pub mod text_edit;
+pub(crate) mod toggle_filter;
 pub mod walkthrough;
 mod worktree;
 
@@ -46,6 +47,7 @@ pub(crate) use diff::TYPING_REFUSAL;
 pub use diff::lens::{Lens, LensRequest, PreviewLine, RefEntry, compute_lens};
 #[cfg(test)]
 pub(crate) use diff::merge_count;
+pub(crate) use diff::open_comment_count;
 pub(crate) use diff::panes::{Divider, PaneWidths};
 pub use diff::{
     CommentFacts, CommentGrouping, CommentLine, CommentPaneRow, DeclaredRequest, DiffRow, DiffView,
@@ -59,6 +61,7 @@ pub(crate) use status::{
     WORKTREES_TITLE,
 };
 pub use status::{Group, Row, Section, StatusView};
+pub(crate) use toggle_filter::ToggleFilter;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use diffler_core::model::DiffModel;
@@ -404,36 +407,17 @@ impl Keymaps {
     }
 }
 
-/// Built transients, applied with config overrides once at startup.
-struct Transients {
-    commit: Transient,
-    branch: Transient,
-    diff: Transient,
-    log: Transient,
-    push: Transient,
-    pull: Transient,
-    fetch: Transient,
-    stash: Transient,
-    change: Transient,
-    worktree: Transient,
-    pr_filter: Transient,
-}
+/// Built transients, applied with config overrides once at startup, one per
+/// [`TransientKind::ALL`] entry.
+struct Transients([Transient; TransientKind::ALL.len()]);
 
 impl Transients {
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "the array holds one transient per kind, in `TransientKind::ALL` order"
+    )]
     fn get(&self, kind: TransientKind) -> &Transient {
-        match kind {
-            TransientKind::Commit => &self.commit,
-            TransientKind::Branch => &self.branch,
-            TransientKind::Diff => &self.diff,
-            TransientKind::Log => &self.log,
-            TransientKind::Push => &self.push,
-            TransientKind::Pull => &self.pull,
-            TransientKind::Fetch => &self.fetch,
-            TransientKind::Stash => &self.stash,
-            TransientKind::Change => &self.change,
-            TransientKind::Worktree => &self.worktree,
-            TransientKind::PrFilter => &self.pr_filter,
-        }
+        &self.0[kind as usize]
     }
 }
 
@@ -592,24 +576,11 @@ fn build_transients(
     keys: &crate::config::KeysConfig,
     startup_warnings: &mut Vec<String>,
 ) -> Transients {
-    let mut build = |kind| {
+    Transients(TransientKind::ALL.map(|kind| {
         let (transient, warnings) = Transient::build(kind, keys);
         startup_warnings.extend(warnings);
         transient
-    };
-    Transients {
-        commit: build(TransientKind::Commit),
-        branch: build(TransientKind::Branch),
-        diff: build(TransientKind::Diff),
-        log: build(TransientKind::Log),
-        push: build(TransientKind::Push),
-        pull: build(TransientKind::Pull),
-        fetch: build(TransientKind::Fetch),
-        stash: build(TransientKind::Stash),
-        change: build(TransientKind::Change),
-        worktree: build(TransientKind::Worktree),
-        pr_filter: build(TransientKind::PrFilter),
-    }
+    }))
 }
 
 /// Lifecycle of the off-thread repo refresh: changes queue while a worker
@@ -831,6 +802,11 @@ pub struct App {
     pub pr_filter: crate::ci::PrFilter,
     /// The PR list's rows while `pr_filter` narrows it, `None` until the forge answers.
     pub(crate) filtered_prs: Option<Vec<crate::ci::PullRequest>>,
+    /// What the diff screen's file sidebar hides; it lasts the session.
+    pub(crate) sidebar_filter: diff::FileFilter,
+    pub(crate) log_filter: log::LogFilter,
+    pub(crate) run_filter: ci::RunFilter,
+    user_name: std::cell::OnceCell<String>,
     /// Scroll offsets of the two full-screen lists, so the view holds still
     /// until the cursor reaches its margin.
     pub(crate) prs_scroll: usize,
@@ -1146,6 +1122,10 @@ impl App {
             pr_summaries: std::collections::HashMap::new(),
             prs_cursor: 0,
             pr_filter,
+            sidebar_filter: diff::FileFilter::default(),
+            log_filter: log::LogFilter::default(),
+            run_filter: ci::RunFilter::default(),
+            user_name: std::cell::OnceCell::new(),
             filtered_prs: None,
             pending_pr_posts: Vec::new(),
             pr_posts_inflight: std::collections::HashSet::new(),
@@ -1657,7 +1637,7 @@ impl App {
             // a git repo leaves the change menu's prefix unbound
             Resolved::Transient(kind) if !self.offers_transient(kind) => Flow::Continue,
             Resolved::Transient(kind) => {
-                self.open_transient(kind);
+                self.open_transient(self.menu_in_view(kind));
                 Flow::Continue
             }
             Resolved::Pending | Resolved::Unbound => Flow::Continue,
@@ -1693,11 +1673,40 @@ impl App {
     }
 
     fn transient_marks(&self, kind: TransientKind) -> crate::transient::TransientMarks {
-        if kind == TransientKind::PrFilter {
-            self.pr_filter_marks()
-        } else {
-            crate::transient::TransientMarks::default()
+        match kind {
+            TransientKind::PrFilter => self.pr_filter_marks(),
+            TransientKind::FileFilter => self.toggle_marks(self.sidebar_filter),
+            TransientKind::CommentFilter => self.toggle_marks(self.comment_filter()),
+            TransientKind::LogFilter => self.toggle_marks(self.log_filter),
+            TransientKind::RunFilter => self.toggle_marks(self.run_filter),
+            _ => crate::transient::TransientMarks::default(),
         }
+    }
+
+    /// The diff screen and the log keymap each serve two lists from one menu
+    /// key, so we open the menu for the list in view.
+    pub(crate) fn menu_in_view(&self, kind: TransientKind) -> TransientKind {
+        match kind {
+            TransientKind::FileFilter
+                if self
+                    .diff
+                    .as_ref()
+                    .is_some_and(|diff| diff.focus == Pane::Comments) =>
+            {
+                TransientKind::CommentFilter
+            }
+            TransientKind::LogFilter if self.screen() == Screen::Runs => TransientKind::RunFilter,
+            kind => kind,
+        }
+    }
+
+    /// The key that opens `menu` on this screen.
+    pub(crate) fn menu_chord(&self, menu: TransientKind) -> Option<String> {
+        let keymap = self.active_keymap();
+        TransientKind::ALL
+            .into_iter()
+            .filter(|&kind| self.menu_in_view(kind) == menu)
+            .find_map(|kind| keymap.prefix_chord(kind))
     }
 
     /// The change menu is jj's alone, so a git repo neither opens nor lists it.
@@ -1714,14 +1723,13 @@ impl App {
     /// flashes the panel.
     pub fn which_key_panel(&self) -> Option<WhichKey<'_>> {
         if let Some(open) = self.transient {
-            return (self.tick_count.wrapping_sub(open.opened_at) >= WHICH_KEY_REVEAL_TICKS).then(
-                || {
-                    WhichKey::Transient(
-                        self.transients.get(open.kind),
-                        self.transient_marks(open.kind),
-                    )
-                },
-            );
+            let revealed = self.tick_count.wrapping_sub(open.opened_at) >= WHICH_KEY_REVEAL_TICKS;
+            return revealed.then(|| {
+                WhichKey::Transient(
+                    self.transients.get(open.kind),
+                    self.transient_marks(open.kind),
+                )
+            });
         }
         if self.pending.is_empty() || u32::from(self.pending_ticks) < WHICH_KEY_REVEAL_TICKS {
             return None;
@@ -1850,8 +1858,20 @@ impl App {
             Action::SearchPrev => self.search_step_or_follow(false),
             Action::OpenRuns => self.open_runs(),
             Action::OpenPrs => self.open_prs(),
-            action if pr_filter::is_pr_filter_action(action) => {
+            action if TransientKind::PrFilter.owns(action) => {
                 self.apply_pr_filter_action(action);
+            }
+            action if TransientKind::FileFilter.owns(action) => {
+                self.apply_file_filter_action(action);
+            }
+            action if TransientKind::CommentFilter.owns(action) && action != Action::ToggleBots => {
+                self.apply_comment_filter_action(action);
+            }
+            action if TransientKind::LogFilter.owns(action) => {
+                self.apply_log_filter_action(action);
+            }
+            action if TransientKind::RunFilter.owns(action) => {
+                self.apply_run_filter_action(action);
             }
             Action::CreatePr => self.create_pr_start(),
             Action::CommentsOverview => self.toggle_comments_sidebar(),
@@ -1996,10 +2016,11 @@ impl App {
     /// message only when it shows none.
     pub(crate) fn toggle_bots(&mut self) {
         self.set_hide_bots(!self.hides_bots());
+        let key = self.key_text(Action::ToggleBots);
         if !self.hides_bots() {
-            self.info("H to hide bot comments");
+            self.info(format!("{key} to hide bot comments"));
         } else if self.hidden_bot_count() == 0 {
-            self.info("no bot comments here; H to show them again");
+            self.info(format!("no bot comments here; {key} to show them again"));
         }
     }
 
@@ -2009,6 +2030,7 @@ impl App {
     }
 
     pub(crate) fn set_hide_bots(&mut self, hide: bool) {
+        let selected = self.selected_comment_id();
         self.config.review.hide_bots = hide;
         let filter = self.bot_filter();
         for page in &mut self.pr_pages {
@@ -2018,10 +2040,7 @@ impl App {
             diff.bots = filter;
             diff.mark_rows_dirty();
         }
-        let rows = self.comment_rows().len();
-        if let Some(diff) = self.diff.as_mut() {
-            diff.comments_cursor = diff.comments_cursor.min(rows.saturating_sub(1));
-        }
+        self.relist_comments(selected);
     }
 
     /// Bot comments and replies hidden in the review on screen.
@@ -2323,6 +2342,13 @@ impl App {
             text: text.into(),
             severity: Severity::Error,
         });
+    }
+
+    /// The key bound to `action` on this screen, or its config name when nothing is.
+    pub(crate) fn key_text(&self, action: Action) -> String {
+        self.active_keymap()
+            .chord_for(action)
+            .unwrap_or_else(|| action.name().to_owned())
     }
 
     /// Show a failed git command's `summary` and keep its whole `output` for
@@ -3489,7 +3515,9 @@ mod tests {
         loaded
             .config
             .keys
-            .commit
+            .menus
+            .entry("commit".to_owned())
+            .or_default()
             .insert("amend".to_owned(), "m".to_owned());
         let mut app = App::new(fixture.review(), loaded);
         app.handle(key('c'));

@@ -3,6 +3,7 @@
 mod bots;
 mod comments;
 mod composer;
+mod filter;
 mod navigation;
 mod refresh;
 mod side_by_side;

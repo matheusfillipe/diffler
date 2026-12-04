@@ -8,644 +8,207 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::config::{Chord, KeyPress, KeysConfig, parse_chord, single_press};
 use crate::transient::TransientKind;
 
-/// Everything a key can do. Defined as the full superset so config action
-/// names stay stable across screens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    MoveDown,
-    MoveUp,
-    MoveLeft,
-    MoveRight,
-    GoTop,
-    GoBottom,
-    ZoomIn,
-    ZoomOut,
-    NextSection,
-    PrevSection,
-    NextFile,
-    PrevFile,
-    NextUnviewed,
-    UnviewAll,
-    CycleSidebarMode,
-    ToggleFold,
-    OpenAllFolds,
-    FoldAll,
-    FoldMore,
-    FoldLess,
-    ToggleSideBySide,
-    Stage,
-    Unstage,
-    StageAll,
-    UnstageAll,
-    Discard,
-    Refresh,
-    Open,
-    OpenReviewDiff,
-    OpenPrDiff,
-    DiffBase,
-    DiffLastCommit,
-    DiffBranch,
-    DiffCommit,
-    DiffWorkingTree,
-    OpenRuns,
-    OpenPrs,
-    PrFilterAll,
-    PrFilterReview,
-    PrFilterMine,
-    PrFilterInvolves,
-    PrFilterNoDrafts,
-    PrFilterPassing,
-    PrFilterLabel,
-    PrFilterAuthor,
-    PrFilterSearch,
-    CreatePr,
-    CommentsOverview,
-    OpenStats,
-    /// Open what the last failed git command printed.
-    CommandOutput,
-    CycleSort,
-    SubmitReview,
-    CommitFlow,
-    CommitExtend,
-    CommitAmend,
-    CommitReword,
-    BranchCheckout,
-    BranchCreateCheckout,
-    BranchCreate,
-    BranchDelete,
-    OpenWorktrees,
-    WorktreeOpen,
-    WorktreeCreate,
-    WorktreeCheckout,
-    WorktreeRemove,
-    PrWorktree,
-    RequestReviewer,
-    LogView,
-    LogAllBranches,
-    Push,
-    PushSetUpstream,
-    Pull,
-    Fetch,
-    FetchAll,
-    StashPush,
-    StashPop,
-    ChangeNew,
-    ChangeEdit,
-    ChangeDescribe,
-    ChangeSquash,
-    ChangeAbandon,
-    ChangeUndo,
-    ChangeRedo,
-    NextHunk,
-    PrevHunk,
-    NextFunction,
-    PrevFunction,
-    DeleteComment,
-    DeleteAllComments,
-    ClaimComment,
-    ClaimAllComments,
-    NextComment,
-    PrevComment,
-    HalfPageDown,
-    HalfPageUp,
-    FullPageDown,
-    FullPageUp,
-    CenterCursor,
-    CursorTop,
-    CursorBottom,
-    ExpandContext,
-    CollapseContext,
-    ExpandWholeFile,
-    SwitchTheme,
-    ToggleBots,
-    SwitchDiffAlgorithm,
-    Comment,
-    Suggest,
-    /// Add a suggestion block to the open comment.
-    AddSuggestion,
-    VisualSelect,
-    Reply,
-    Resolve,
-    MarkViewed,
-    CopyFileFeedback,
-    CopyAllFeedback,
-    CopyUrl,
-    OpenUrl,
-    Yank,
-    Search,
-    SearchNext,
-    SearchPrev,
-    OpenEditor,
-    /// Hand the focused text box to `$EDITOR`.
-    EditExternally,
-    OpenFilePicker,
-    OpenFigureGraph,
-    SymbolLens,
-    SymbolLensBack,
-    Blame,
-    ToggleBlame,
-    OlderVersion,
-    NewerVersion,
-    FileHistory,
-    SendFeedback,
-    Help,
-    Palette,
-    Quit,
-    Back,
-    SetLanguage,
-    NextTab,
-    PrevTab,
-    AddProject,
-    CloseTab,
-    GoTab1,
-    GoTab2,
-    GoTab3,
-    GoTab4,
-    GoTab5,
-    GoTab6,
-    GoTab7,
-    GoTab8,
-    GoTab9,
+/// One line per action: the variant, its config name and the wording the
+/// help popup and the command palette show.
+macro_rules! actions {
+    ($($(#[$meta:meta])* $variant:ident => $name:literal, $label:literal;)*) => {
+        /// Everything a key can do. Defined as the full superset so config action
+        /// names stay stable across screens.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Action {
+            $($(#[$meta])* $variant,)*
+        }
+
+        impl Action {
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name,)*
+                }
+            }
+
+            pub fn label(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $label,)*
+                }
+            }
+
+            pub(crate) const ALL: [Self; [$(stringify!($variant)),*].len()] =
+                [$(Self::$variant,)*];
+
+            fn from_name(name: &str) -> Option<Self> {
+                Self::ALL.into_iter().find(|a| a.name() == name)
+            }
+        }
+    };
 }
 
-impl Action {
-    /// Config-facing identifier: `snake_case` of the variant name.
-    #[allow(clippy::too_many_lines)] // one arm per action, straight-line by design
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::MoveDown => "move_down",
-            Self::MoveUp => "move_up",
-            Self::MoveLeft => "move_left",
-            Self::MoveRight => "move_right",
-            Self::ZoomIn => "zoom_in",
-            Self::ZoomOut => "zoom_out",
-            Self::GoTop => "go_top",
-            Self::GoBottom => "go_bottom",
-            Self::NextSection => "next_section",
-            Self::PrevSection => "prev_section",
-            Self::NextFile => "next_file",
-            Self::PrevFile => "prev_file",
-            Self::NextUnviewed => "next_unviewed",
-            Self::UnviewAll => "unview_all",
-            Self::CycleSidebarMode => "cycle_sidebar_mode",
-            Self::ToggleFold => "toggle_fold",
-            Self::OpenAllFolds => "open_all_folds",
-            Self::FoldAll => "fold_all",
-            Self::FoldMore => "fold_more",
-            Self::FoldLess => "fold_less",
-            Self::ToggleSideBySide => "toggle_side_by_side",
-            Self::Stage => "stage",
-            Self::Unstage => "unstage",
-            Self::StageAll => "stage_all",
-            Self::UnstageAll => "unstage_all",
-            Self::Discard => "discard",
-            Self::Refresh => "refresh",
-            Self::Open => "open",
-            Self::OpenReviewDiff => "open_review_diff",
-            Self::OpenPrDiff => "open_pr_diff",
-            Self::DiffBase => "diff_base",
-            Self::DiffLastCommit => "diff_last_commit",
-            Self::DiffBranch => "diff_branch",
-            Self::DiffCommit => "diff_commit",
-            Self::DiffWorkingTree => "diff_working_tree",
-            Self::OpenRuns => "open_runs",
-            Self::OpenPrs => "open_prs",
-            Self::PrFilterAll => "pr_filter_all",
-            Self::PrFilterReview => "pr_filter_review",
-            Self::PrFilterMine => "pr_filter_mine",
-            Self::PrFilterInvolves => "pr_filter_involves",
-            Self::PrFilterNoDrafts => "pr_filter_no_drafts",
-            Self::PrFilterPassing => "pr_filter_passing",
-            Self::PrFilterLabel => "pr_filter_label",
-            Self::PrFilterAuthor => "pr_filter_author",
-            Self::PrFilterSearch => "pr_filter_search",
-            Self::CreatePr => "create_pr",
-            Self::CommentsOverview => "comments_overview",
-            Self::OpenStats => "open_stats",
-            Self::CommandOutput => "command_output",
-            Self::CycleSort => "cycle_sort",
-            Self::SubmitReview => "submit_review",
-            Self::CommitFlow => "commit_flow",
-            Self::CommitExtend => "commit_extend",
-            Self::CommitAmend => "commit_amend",
-            Self::CommitReword => "commit_reword",
-            Self::BranchCheckout => "branch_checkout",
-            Self::BranchCreateCheckout => "branch_create_checkout",
-            Self::BranchCreate => "branch_create",
-            Self::BranchDelete => "branch_delete",
-            Self::OpenWorktrees => "open_worktrees",
-            Self::WorktreeOpen => "worktree_open",
-            Self::WorktreeCreate => "worktree_create",
-            Self::WorktreeCheckout => "worktree_checkout",
-            Self::WorktreeRemove => "worktree_remove",
-            Self::PrWorktree => "pr_worktree",
-            Self::RequestReviewer => "request_reviewer",
-            Self::LogView => "log_view",
-            Self::LogAllBranches => "log_all_branches",
-            Self::Push => "push",
-            Self::PushSetUpstream => "push_set_upstream",
-            Self::Pull => "pull",
-            Self::Fetch => "fetch",
-            Self::FetchAll => "fetch_all",
-            Self::StashPush => "stash_push",
-            Self::StashPop => "stash_pop",
-            Self::ChangeNew => "change_new",
-            Self::ChangeEdit => "change_edit",
-            Self::ChangeDescribe => "change_describe",
-            Self::ChangeSquash => "change_squash",
-            Self::ChangeAbandon => "change_abandon",
-            Self::ChangeUndo => "change_undo",
-            Self::ChangeRedo => "change_redo",
-            Self::NextHunk => "next_hunk",
-            Self::NextFunction => "next_function",
-            Self::PrevFunction => "prev_function",
-            Self::DeleteComment => "delete_comment",
-            Self::DeleteAllComments => "delete_all_comments",
-            Self::ClaimComment => "claim_comment",
-            Self::ClaimAllComments => "claim_all_comments",
-            Self::PrevHunk => "prev_hunk",
-            Self::NextComment => "next_comment",
-            Self::PrevComment => "prev_comment",
-            Self::HalfPageDown => "half_page_down",
-            Self::HalfPageUp => "half_page_up",
-            Self::FullPageDown => "full_page_down",
-            Self::FullPageUp => "full_page_up",
-            Self::CenterCursor => "center_cursor",
-            Self::CursorTop => "cursor_top",
-            Self::CursorBottom => "cursor_bottom",
-            Self::ExpandContext => "expand_context",
-            Self::CollapseContext => "collapse_context",
-            Self::ExpandWholeFile => "expand_whole_file",
-            Self::SwitchTheme => "switch_theme",
-            Self::ToggleBots => "toggle_bots",
-            Self::SwitchDiffAlgorithm => "switch_diff_algorithm",
-            Self::Comment => "comment",
-            Self::Suggest => "suggest",
-            Self::AddSuggestion => "add_suggestion",
-            Self::VisualSelect => "visual_select",
-            Self::Reply => "reply",
-            Self::Resolve => "resolve",
-            Self::MarkViewed => "mark_viewed",
-            Self::CopyFileFeedback => "copy_file_feedback",
-            Self::CopyAllFeedback => "copy_all_feedback",
-            Self::CopyUrl => "copy_url",
-            Self::OpenUrl => "open_url",
-            Self::Yank => "yank",
-            Self::Search => "search",
-            Self::SearchNext => "search_next",
-            Self::SearchPrev => "search_prev",
-            Self::OpenEditor => "open_editor",
-            Self::EditExternally => "edit_externally",
-            Self::OpenFilePicker => "open_file_picker",
-            Self::OpenFigureGraph => "open_figure_graph",
-            Self::SymbolLens => "symbol_lens",
-            Self::SymbolLensBack => "symbol_lens_back",
-            Self::Blame => "blame",
-            Self::ToggleBlame => "toggle_blame",
-            Self::OlderVersion => "older_version",
-            Self::NewerVersion => "newer_version",
-            Self::FileHistory => "file_history",
-            Self::SendFeedback => "send_feedback",
-            Self::Help => "help",
-            Self::Palette => "palette",
-            Self::Quit => "quit",
-            Self::Back => "back",
-            Self::SetLanguage => "set_language",
-            Self::NextTab => "next_tab",
-            Self::PrevTab => "prev_tab",
-            Self::AddProject => "add_project",
-            Self::CloseTab => "close_tab",
-            Self::GoTab1 => "tab_1",
-            Self::GoTab2 => "tab_2",
-            Self::GoTab3 => "tab_3",
-            Self::GoTab4 => "tab_4",
-            Self::GoTab5 => "tab_5",
-            Self::GoTab6 => "tab_6",
-            Self::GoTab7 => "tab_7",
-            Self::GoTab8 => "tab_8",
-            Self::GoTab9 => "tab_9",
-        }
-    }
-
-    /// Human wording shared by the help popup and the command palette.
-    #[allow(clippy::too_many_lines)] // one arm per action, straight-line by design
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::MoveDown => "move down",
-            Self::MoveUp => "move up",
-            Self::MoveLeft => "move left",
-            Self::MoveRight => "move right",
-            Self::GoTop => "go to top",
-            Self::GoBottom => "go to bottom",
-            Self::ZoomIn => "zoom the graph in",
-            Self::ZoomOut => "zoom the graph out",
-            Self::NextSection => "jump to the next section",
-            Self::PrevSection => "jump to the previous section",
-            Self::NextFile => "go to the next file",
-            Self::PrevFile => "go to the previous file",
-            Self::NextUnviewed => "jump to the next unviewed file",
-            Self::UnviewAll => "mark every file unviewed",
-            Self::CycleSidebarMode => "change how the file list is grouped",
-            Self::ToggleFold => "fold or unfold the item under the cursor",
-            Self::OpenAllFolds => {
-                "unfold every hunk in this file, or every folder in the file tree"
-            }
-            Self::FoldAll => "fold every hunk in this file, or every folder in the file tree",
-            Self::FoldMore => "fold the file tree one folder level more",
-            Self::FoldLess => "unfold the file tree one folder level more",
-            Self::ToggleSideBySide => "switch between unified and side-by-side diff",
-            Self::Stage => "stage file, hunk or lines",
-            Self::Unstage => "unstage file, hunk or lines",
-            Self::StageAll => "stage everything",
-            Self::UnstageAll => "unstage everything",
-            Self::Discard => "discard the changes under the cursor",
-            Self::Refresh => "reload",
-            Self::Open => "open the item under the cursor",
-            Self::OpenReviewDiff => "review all uncommitted changes",
-            Self::OpenPrDiff => "open the pull request's diff",
-            Self::DiffBase => "review everything since the base branch",
-            Self::DiffLastCommit => "review the last commit plus uncommitted work",
-            Self::DiffBranch => "review everything since a branch you pick",
-            Self::DiffCommit => "review everything since a commit you pick",
-            Self::DiffWorkingTree => "review only the uncommitted changes",
-            Self::OpenRuns => "see CI runs",
-            Self::OpenPrs => "list open pull requests",
-            Self::PrFilterAll => "show every open pull request",
-            Self::PrFilterReview => "show pull requests asking for your review",
-            Self::PrFilterMine => "show your own pull requests",
-            Self::PrFilterInvolves => "show pull requests involving you",
-            Self::PrFilterNoDrafts => "hide or show draft pull requests",
-            Self::PrFilterPassing => "show only pull requests with passing checks, or all",
-            Self::PrFilterLabel => "filter pull requests by a label",
-            Self::PrFilterAuthor => "filter pull requests by an author",
-            Self::PrFilterSearch => "search pull requests with a GitHub query",
-            Self::CreatePr => "open a pull request for this branch",
-            Self::CommentsOverview => "show or hide the comment list",
-            Self::OpenStats => "see lines of code per language",
-            Self::CommandOutput => "see the last failed git output",
-            Self::CycleSort => "sort by another column",
-            Self::SubmitReview => "post your pending PR comments as one review",
-            Self::CommitFlow => "commit staged changes",
-            Self::CommitExtend => "extend the last commit with staged changes, keeping its message",
-            Self::CommitAmend => "amend the last commit with staged changes and edit its message",
-            Self::CommitReword => "reword the last commit's message",
-            Self::BranchCheckout => "switch to a branch",
-            Self::BranchCreateCheckout => "create a branch and switch to it",
-            Self::BranchCreate => "create a branch",
-            Self::BranchDelete => "delete a branch",
-            Self::OpenWorktrees => "see the worktree list",
-            Self::WorktreeOpen => "open a worktree in a tab",
-            Self::WorktreeCreate => "create a branch in a new worktree",
-            Self::WorktreeCheckout => "check out a branch in a new worktree",
-            Self::WorktreeRemove => "remove a worktree",
-            Self::PrWorktree => "check out the pull request in its own worktree",
-            Self::RequestReviewer => "request a reviewer",
-            Self::LogView => "see the commit log",
-            Self::LogAllBranches => "see every branch's log as a graph",
-            Self::Push => "push to upstream",
-            Self::PushSetUpstream => "push and set upstream",
-            Self::Pull => "pull from upstream",
-            Self::Fetch => "fetch from the remote",
-            Self::FetchAll => "fetch all remotes",
-            Self::StashPush => "stash uncommitted changes",
-            Self::StashPop => "restore the latest stash",
-            Self::ChangeNew => "start a new change on top of this one",
-            Self::ChangeEdit => "edit this change in the working copy",
-            Self::ChangeDescribe => "describe this change",
-            Self::ChangeSquash => "squash this change into its parent",
-            Self::ChangeAbandon => "abandon this change",
-            Self::ChangeUndo => "undo the last jj operation",
-            Self::ChangeRedo => "redo the last undone jj operation",
-            Self::NextHunk => "go to the next hunk",
-            Self::PrevHunk => "go to the previous hunk",
-            Self::NextFunction => "go to the next function",
-            Self::PrevFunction => "go to the previous function",
-            Self::DeleteComment => "delete the comment under the cursor",
-            Self::DeleteAllComments => "delete every comment of this review not yet posted",
-            Self::ClaimComment => "make the agent's comment under the cursor your own",
-            Self::ClaimAllComments => "make every agent comment of this review your own",
-            Self::NextComment => "go to the next comment",
-            Self::PrevComment => "go to the previous comment",
-            Self::HalfPageDown => "scroll down half a page",
-            Self::HalfPageUp => "scroll up half a page",
-            Self::FullPageDown => "scroll down a page",
-            Self::FullPageUp => "scroll up a page",
-            Self::CenterCursor => "scroll the cursor line to the middle",
-            Self::CursorTop => "scroll the cursor line to the top",
-            Self::CursorBottom => "scroll the cursor line to the bottom",
-            Self::ExpandContext => "show more lines around each change",
-            Self::CollapseContext => "show fewer lines around each change",
-            Self::ExpandWholeFile => "show the whole file",
-            Self::SwitchTheme => "change the theme",
-            Self::ToggleBots => "hide or show bot comments",
-            Self::SwitchDiffAlgorithm => "change the diff algorithm",
-            Self::Comment => "comment on this line",
-            Self::Suggest => "suggest a change",
-            Self::AddSuggestion => "add a suggestion block to this comment",
-            Self::VisualSelect => "select several rows",
-            Self::Reply => "reply to this comment",
-            Self::Resolve => "resolve this comment",
-            Self::MarkViewed => "mark this file or folder as viewed",
-            Self::CopyFileFeedback => "copy this file's comments as markdown, or the selection",
-            Self::CopyAllFeedback => "copy every comment as markdown",
-            Self::CopyUrl => "copy the web link",
-            Self::OpenUrl => "open the web link in the browser",
-            Self::Yank => "copy what the cursor is on",
-            Self::Search => "search",
-            Self::SearchNext => "go to the next match",
-            Self::SearchPrev => "go to the previous match",
-            Self::OpenEditor => "open this file in your editor",
-            Self::EditExternally => "edit this text in your editor",
-            Self::OpenFilePicker => "find a file in the repository",
-            Self::OpenFigureGraph => "open the diagram under the cursor full screen",
-            Self::SymbolLens => "find references to a symbol on this line (again for the next one)",
-            Self::SymbolLensBack => {
-                "find references to a symbol on this line (again for the previous one)"
-            }
-            Self::Blame => "blame this file: see who last changed each line",
-            Self::ToggleBlame => "show or hide the blame column",
-            Self::OlderVersion => "show this file's older version",
-            Self::NewerVersion => "show this file's newer version",
-            Self::FileHistory => "list this file's history",
-            Self::SendFeedback => "send your comments to the waiting agent",
-            Self::Help => "show the keys",
-            Self::Palette => "search all commands",
-            Self::Quit => "quit",
-            Self::Back => "go back",
-            Self::SetLanguage => "set the language this file highlights as",
-            Self::NextTab => "switch to the next project",
-            Self::PrevTab => "switch to the previous project",
-            Self::AddProject => "add a project as a tab",
-            Self::CloseTab => "close this project",
-            Self::GoTab1 => "switch to project tab 1",
-            Self::GoTab2 => "switch to project tab 2",
-            Self::GoTab3 => "switch to project tab 3",
-            Self::GoTab4 => "switch to project tab 4",
-            Self::GoTab5 => "switch to project tab 5",
-            Self::GoTab6 => "switch to project tab 6",
-            Self::GoTab7 => "switch to project tab 7",
-            Self::GoTab8 => "switch to project tab 8",
-            Self::GoTab9 => "switch to project tab 9",
-        }
-    }
-
-    pub(crate) const ALL: [Self; 151] = [
-        Self::CenterCursor,
-        Self::CursorTop,
-        Self::CursorBottom,
-        Self::ExpandContext,
-        Self::CollapseContext,
-        Self::ExpandWholeFile,
-        Self::SwitchTheme,
-        Self::ToggleBots,
-        Self::SwitchDiffAlgorithm,
-        Self::NextFunction,
-        Self::PrevFunction,
-        Self::DeleteComment,
-        Self::DeleteAllComments,
-        Self::ClaimComment,
-        Self::ClaimAllComments,
-        Self::OpenPrs,
-        Self::PrFilterAll,
-        Self::PrFilterReview,
-        Self::PrFilterMine,
-        Self::PrFilterInvolves,
-        Self::PrFilterNoDrafts,
-        Self::PrFilterPassing,
-        Self::PrFilterLabel,
-        Self::PrFilterAuthor,
-        Self::PrFilterSearch,
-        Self::CreatePr,
-        Self::CommentsOverview,
-        Self::OpenStats,
-        Self::CommandOutput,
-        Self::CycleSort,
-        Self::SubmitReview,
-        Self::MoveDown,
-        Self::MoveUp,
-        Self::MoveLeft,
-        Self::MoveRight,
-        Self::GoTop,
-        Self::GoBottom,
-        Self::ZoomIn,
-        Self::ZoomOut,
-        Self::NextSection,
-        Self::PrevSection,
-        Self::NextFile,
-        Self::PrevFile,
-        Self::NextUnviewed,
-        Self::UnviewAll,
-        Self::CycleSidebarMode,
-        Self::ToggleFold,
-        Self::OpenAllFolds,
-        Self::FoldAll,
-        Self::FoldMore,
-        Self::FoldLess,
-        Self::ToggleSideBySide,
-        Self::Stage,
-        Self::Unstage,
-        Self::StageAll,
-        Self::UnstageAll,
-        Self::Discard,
-        Self::Refresh,
-        Self::Open,
-        Self::OpenReviewDiff,
-        Self::OpenPrDiff,
-        Self::DiffBase,
-        Self::DiffLastCommit,
-        Self::DiffBranch,
-        Self::DiffCommit,
-        Self::DiffWorkingTree,
-        Self::OpenRuns,
-        Self::CommitFlow,
-        Self::CommitExtend,
-        Self::CommitAmend,
-        Self::CommitReword,
-        Self::BranchCheckout,
-        Self::BranchCreateCheckout,
-        Self::BranchCreate,
-        Self::BranchDelete,
-        Self::OpenWorktrees,
-        Self::WorktreeOpen,
-        Self::WorktreeCreate,
-        Self::WorktreeCheckout,
-        Self::WorktreeRemove,
-        Self::PrWorktree,
-        Self::RequestReviewer,
-        Self::LogView,
-        Self::LogAllBranches,
-        Self::Push,
-        Self::PushSetUpstream,
-        Self::Pull,
-        Self::Fetch,
-        Self::FetchAll,
-        Self::StashPush,
-        Self::StashPop,
-        Self::ChangeNew,
-        Self::ChangeEdit,
-        Self::ChangeDescribe,
-        Self::ChangeSquash,
-        Self::ChangeAbandon,
-        Self::ChangeUndo,
-        Self::ChangeRedo,
-        Self::NextHunk,
-        Self::PrevHunk,
-        Self::NextComment,
-        Self::PrevComment,
-        Self::HalfPageDown,
-        Self::HalfPageUp,
-        Self::FullPageDown,
-        Self::FullPageUp,
-        Self::Comment,
-        Self::Suggest,
-        Self::AddSuggestion,
-        Self::VisualSelect,
-        Self::Reply,
-        Self::Resolve,
-        Self::MarkViewed,
-        Self::CopyFileFeedback,
-        Self::CopyAllFeedback,
-        Self::CopyUrl,
-        Self::OpenUrl,
-        Self::Yank,
-        Self::Search,
-        Self::SearchNext,
-        Self::SearchPrev,
-        Self::OpenEditor,
-        Self::EditExternally,
-        Self::OpenFilePicker,
-        Self::OpenFigureGraph,
-        Self::SymbolLens,
-        Self::SymbolLensBack,
-        Self::Blame,
-        Self::ToggleBlame,
-        Self::OlderVersion,
-        Self::NewerVersion,
-        Self::FileHistory,
-        Self::SendFeedback,
-        Self::Help,
-        Self::Palette,
-        Self::Quit,
-        Self::Back,
-        Self::SetLanguage,
-        Self::NextTab,
-        Self::PrevTab,
-        Self::AddProject,
-        Self::CloseTab,
-        Self::GoTab1,
-        Self::GoTab2,
-        Self::GoTab3,
-        Self::GoTab4,
-        Self::GoTab5,
-        Self::GoTab6,
-        Self::GoTab7,
-        Self::GoTab8,
-        Self::GoTab9,
-    ];
-
-    fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|a| a.name() == name)
-    }
+actions! {
+    MoveDown => "move_down", "move down";
+    MoveUp => "move_up", "move up";
+    MoveLeft => "move_left", "move left";
+    MoveRight => "move_right", "move right";
+    GoTop => "go_top", "go to top";
+    GoBottom => "go_bottom", "go to bottom";
+    ZoomIn => "zoom_in", "zoom the graph in";
+    ZoomOut => "zoom_out", "zoom the graph out";
+    NextSection => "next_section", "jump to the next section";
+    PrevSection => "prev_section", "jump to the previous section";
+    NextFile => "next_file", "go to the next file";
+    PrevFile => "prev_file", "go to the previous file";
+    NextUnviewed => "next_unviewed", "jump to the next unviewed file";
+    UnviewAll => "unview_all", "mark every file unviewed";
+    CycleSidebarMode => "cycle_sidebar_mode", "change how the file list is grouped";
+    ToggleFold => "toggle_fold", "fold or unfold the item under the cursor";
+    OpenAllFolds => "open_all_folds", "unfold every hunk in this file, or every folder in the file tree";
+    FoldAll => "fold_all", "fold every hunk in this file, or every folder in the file tree";
+    FoldMore => "fold_more", "fold the file tree one folder level more";
+    FoldLess => "fold_less", "unfold the file tree one folder level more";
+    ToggleSideBySide => "toggle_side_by_side", "switch between unified and side-by-side diff";
+    Stage => "stage", "stage file, hunk or lines";
+    Unstage => "unstage", "unstage file, hunk or lines";
+    StageAll => "stage_all", "stage everything";
+    UnstageAll => "unstage_all", "unstage everything";
+    Discard => "discard", "discard the changes under the cursor";
+    Refresh => "refresh", "reload";
+    Open => "open", "open the item under the cursor";
+    OpenReviewDiff => "open_review_diff", "review all uncommitted changes";
+    OpenPrDiff => "open_pr_diff", "open the pull request's diff";
+    DiffBase => "diff_base", "review everything since the base branch";
+    DiffLastCommit => "diff_last_commit", "review the last commit plus uncommitted work";
+    DiffBranch => "diff_branch", "review everything since a branch you pick";
+    DiffCommit => "diff_commit", "review everything since a commit you pick";
+    DiffWorkingTree => "diff_working_tree", "review only the uncommitted changes";
+    OpenRuns => "open_runs", "see CI runs";
+    OpenPrs => "open_prs", "list open pull requests";
+    PrFilterAll => "pr_filter_all", "show every open pull request";
+    PrFilterReview => "pr_filter_review", "show pull requests asking for your review";
+    PrFilterMine => "pr_filter_mine", "show your own pull requests";
+    PrFilterInvolves => "pr_filter_involves", "show pull requests involving you";
+    PrFilterNoDrafts => "pr_filter_no_drafts", "hide or show draft pull requests";
+    PrFilterPassing => "pr_filter_passing", "show only pull requests with passing checks, or all";
+    PrFilterLabel => "pr_filter_label", "filter pull requests by a label";
+    PrFilterAuthor => "pr_filter_author", "filter pull requests by an author";
+    PrFilterSearch => "pr_filter_search", "search pull requests with a GitHub query";
+    FileFilterAll => "file_filter_all", "show every file in the sidebar";
+    FileFilterUntracked => "file_filter_untracked", "hide or show untracked files";
+    FileFilterViewed => "file_filter_viewed", "hide or show files marked viewed";
+    FileFilterCommented => "file_filter_commented", "show only files with open comments, or all";
+    CommentFilterAll => "comment_filter_all", "show every comment, bots and resolved ones too";
+    CommentFilterResolved => "comment_filter_resolved", "hide or show resolved comments";
+    LogFilterAll => "log_filter_all", "show every commit in the log";
+    LogFilterMine => "log_filter_mine", "show only your commits, or all";
+    LogFilterMerges => "log_filter_merges", "hide or show merge commits";
+    RunFilterAll => "run_filter_all", "show every CI run";
+    RunFilterFailed => "run_filter_failed", "show only failed runs, or all";
+    RunFilterBranch => "run_filter_branch", "show only this branch's runs, or all";
+    CreatePr => "create_pr", "open a pull request for this branch";
+    CommentsOverview => "comments_overview", "show or hide the comment list";
+    OpenStats => "open_stats", "see lines of code per language";
+    /// Open what the last failed git command printed.
+    CommandOutput => "command_output", "see the last failed git output";
+    CycleSort => "cycle_sort", "sort by another column";
+    SubmitReview => "submit_review", "post your pending PR comments as one review";
+    CommitFlow => "commit_flow", "commit staged changes";
+    CommitExtend => "commit_extend", "extend the last commit with staged changes, keeping its message";
+    CommitAmend => "commit_amend", "amend the last commit with staged changes and edit its message";
+    CommitReword => "commit_reword", "reword the last commit's message";
+    BranchCheckout => "branch_checkout", "switch to a branch";
+    BranchCreateCheckout => "branch_create_checkout", "create a branch and switch to it";
+    BranchCreate => "branch_create", "create a branch";
+    BranchDelete => "branch_delete", "delete a branch";
+    OpenWorktrees => "open_worktrees", "see the worktree list";
+    WorktreeOpen => "worktree_open", "open a worktree in a tab";
+    WorktreeCreate => "worktree_create", "create a branch in a new worktree";
+    WorktreeCheckout => "worktree_checkout", "check out a branch in a new worktree";
+    WorktreeRemove => "worktree_remove", "remove a worktree";
+    PrWorktree => "pr_worktree", "check out the pull request in its own worktree";
+    RequestReviewer => "request_reviewer", "request a reviewer";
+    LogView => "log_view", "see the commit log";
+    LogAllBranches => "log_all_branches", "see every branch's log as a graph";
+    Push => "push", "push to upstream";
+    PushSetUpstream => "push_set_upstream", "push and set upstream";
+    Pull => "pull", "pull from upstream";
+    Fetch => "fetch", "fetch from the remote";
+    FetchAll => "fetch_all", "fetch all remotes";
+    StashPush => "stash_push", "stash uncommitted changes";
+    StashPop => "stash_pop", "restore the latest stash";
+    ChangeNew => "change_new", "start a new change on top of this one";
+    ChangeEdit => "change_edit", "edit this change in the working copy";
+    ChangeDescribe => "change_describe", "describe this change";
+    ChangeSquash => "change_squash", "squash this change into its parent";
+    ChangeAbandon => "change_abandon", "abandon this change";
+    ChangeUndo => "change_undo", "undo the last jj operation";
+    ChangeRedo => "change_redo", "redo the last undone jj operation";
+    NextHunk => "next_hunk", "go to the next hunk";
+    PrevHunk => "prev_hunk", "go to the previous hunk";
+    NextFunction => "next_function", "go to the next function";
+    PrevFunction => "prev_function", "go to the previous function";
+    DeleteComment => "delete_comment", "delete the comment under the cursor";
+    DeleteAllComments => "delete_all_comments", "delete every comment of this review not yet posted";
+    ClaimComment => "claim_comment", "make the agent's comment under the cursor your own";
+    ClaimAllComments => "claim_all_comments", "make every agent comment of this review your own";
+    NextComment => "next_comment", "go to the next comment";
+    PrevComment => "prev_comment", "go to the previous comment";
+    HalfPageDown => "half_page_down", "scroll down half a page";
+    HalfPageUp => "half_page_up", "scroll up half a page";
+    FullPageDown => "full_page_down", "scroll down a page";
+    FullPageUp => "full_page_up", "scroll up a page";
+    CenterCursor => "center_cursor", "scroll the cursor line to the middle";
+    CursorTop => "cursor_top", "scroll the cursor line to the top";
+    CursorBottom => "cursor_bottom", "scroll the cursor line to the bottom";
+    ExpandContext => "expand_context", "show more lines around each change";
+    CollapseContext => "collapse_context", "show fewer lines around each change";
+    ExpandWholeFile => "expand_whole_file", "show the whole file";
+    SwitchTheme => "switch_theme", "change the theme";
+    ToggleBots => "toggle_bots", "hide or show bot comments";
+    SwitchDiffAlgorithm => "switch_diff_algorithm", "change the diff algorithm";
+    Comment => "comment", "comment on this line";
+    Suggest => "suggest", "suggest a change";
+    /// Add a suggestion block to the open comment.
+    AddSuggestion => "add_suggestion", "add a suggestion block to this comment";
+    VisualSelect => "visual_select", "select several rows";
+    Reply => "reply", "reply to this comment";
+    Resolve => "resolve", "resolve this comment";
+    MarkViewed => "mark_viewed", "mark this file or folder as viewed";
+    CopyFileFeedback => "copy_file_feedback", "copy this file's comments as markdown, or the selection";
+    CopyAllFeedback => "copy_all_feedback", "copy every comment as markdown";
+    CopyUrl => "copy_url", "copy the web link";
+    OpenUrl => "open_url", "open the web link in the browser";
+    Yank => "yank", "copy what the cursor is on";
+    Search => "search", "search";
+    SearchNext => "search_next", "go to the next match";
+    SearchPrev => "search_prev", "go to the previous match";
+    OpenEditor => "open_editor", "open this file in your editor";
+    /// Hand the focused text box to `$EDITOR`.
+    EditExternally => "edit_externally", "edit this text in your editor";
+    OpenFilePicker => "open_file_picker", "find a file in the repository";
+    OpenFigureGraph => "open_figure_graph", "open the diagram under the cursor full screen";
+    SymbolLens => "symbol_lens", "find references to a symbol on this line (again for the next one)";
+    SymbolLensBack => "symbol_lens_back", "find references to a symbol on this line (again for the previous one)";
+    Blame => "blame", "blame this file: see who last changed each line";
+    ToggleBlame => "toggle_blame", "show or hide the blame column";
+    OlderVersion => "older_version", "show this file's older version";
+    NewerVersion => "newer_version", "show this file's newer version";
+    FileHistory => "file_history", "list this file's history";
+    SendFeedback => "send_feedback", "send your comments to the waiting agent";
+    Help => "help", "show the keys";
+    Palette => "palette", "search all commands";
+    Quit => "quit", "quit";
+    Back => "back", "go back";
+    SetLanguage => "set_language", "set the language this file highlights as";
+    NextTab => "next_tab", "switch to the next project";
+    PrevTab => "prev_tab", "switch to the previous project";
+    AddProject => "add_project", "add a project as a tab";
+    CloseTab => "close_tab", "close this project";
+    GoTab1 => "tab_1", "switch to project tab 1";
+    GoTab2 => "tab_2", "switch to project tab 2";
+    GoTab3 => "tab_3", "switch to project tab 3";
+    GoTab4 => "tab_4", "switch to project tab 4";
+    GoTab5 => "tab_5", "switch to project tab 5";
+    GoTab6 => "tab_6", "switch to project tab 6";
+    GoTab7 => "tab_7", "switch to project tab 7";
+    GoTab8 => "tab_8", "switch to project tab 8";
+    GoTab9 => "tab_9", "switch to project tab 9";
 }
 
 /// Which screen's keymap is active.
@@ -739,9 +302,18 @@ const STATUS_PREFIXES: &[(&str, TransientKind)] = &[
     ("w", TransientKind::Worktree),
 ];
 
-const LOG_PREFIXES: &[(&str, TransientKind)] = &[("c", TransientKind::Change)];
+// the runs list shares this keymap, and there `f` opens the runs filter
+const LOG_PREFIXES: &[(&str, TransientKind)] = &[
+    ("c", TransientKind::Change),
+    ("f", TransientKind::LogFilter),
+];
 
 const PRS_PREFIXES: &[(&str, TransientKind)] = &[("f", TransientKind::PrFilter)];
+
+// with the comment list focused, `f` opens the comment filter
+const DIFF_PREFIXES: &[(&str, TransientKind)] = &[("f", TransientKind::FileFilter)];
+
+const PR_PREFIXES: &[(&str, TransientKind)] = &[("f", TransientKind::CommentFilter)];
 
 const NO_PREFIXES: &[(&str, TransientKind)] = &[];
 
@@ -1055,12 +627,12 @@ impl Keymap {
     pub fn for_context(context: Context, keys: &KeysConfig) -> (Self, Vec<String>) {
         let (defaults, prefixes, overrides, section) = match context {
             Context::Status => (STATUS_DEFAULTS, STATUS_PREFIXES, &keys.status, "status"),
-            Context::Diff => (DIFF_DEFAULTS, NO_PREFIXES, &keys.diff, "diff"),
+            Context::Diff => (DIFF_DEFAULTS, DIFF_PREFIXES, &keys.diff, "diff"),
             Context::Log => (LOG_DEFAULTS, LOG_PREFIXES, &keys.log, "log"),
             Context::CiLog => (CI_LOG_DEFAULTS, NO_PREFIXES, &keys.ci_log, "ci_log"),
             Context::Graph => (GRAPH_DEFAULTS, NO_PREFIXES, &keys.graph, "graph"),
             Context::Prs => (PRS_DEFAULTS, PRS_PREFIXES, &keys.prs, "prs"),
-            Context::Pr => (PR_DEFAULTS, NO_PREFIXES, &keys.pr, "pr"),
+            Context::Pr => (PR_DEFAULTS, PR_PREFIXES, &keys.pr, "pr"),
             Context::File => (FILE_DEFAULTS, NO_PREFIXES, &keys.file, "file"),
             Context::Stats => (STATS_DEFAULTS, NO_PREFIXES, &keys.stats, "stats"),
             Context::Worktrees => (

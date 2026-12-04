@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use diffler_core::classify::Kind;
-use diffler_core::model::DiffModel;
+use diffler_core::model::{DiffModel, FileDiff};
 use diffler_core::review::Review;
 use diffler_core::session::Session;
 
@@ -49,12 +49,18 @@ impl BucketFolds {
 }
 
 impl DiffView {
+    /// Whether the sidebar lists the walkthrough's stops, which the file
+    /// filter leaves alone.
+    pub(crate) fn lists_stops(&self, session: &Session) -> bool {
+        self.layout == FileLayout::Walkthrough && self.active_walkthrough(session).is_some()
+    }
+
     /// The flattened sidebar rows over the model's files, each keeping its
     /// model index. Every group lists its viewed files first, so what is left
     /// to read is one run at its bottom.
     pub(crate) fn tree_rows(&self, model: &DiffModel, session: &Session) -> Vec<TreeRow> {
         match self.layout {
-            FileLayout::Review => self.section_rows(model, Self::review_groups(model, session)),
+            FileLayout::Review => self.section_rows(model, self.review_groups(model, session)),
             FileLayout::Kinds => self.section_rows(model, self.kind_groups(model, session)),
             FileLayout::Walkthrough => match self.active_walkthrough(session) {
                 Some(walkthrough) => walkthrough
@@ -70,18 +76,12 @@ impl DiffView {
                         node: TreeNode::Stop { index },
                     }))
                     .collect(),
-                None => {
-                    tree::visible_rows_promoting(&Self::paths(model), &self.folded_dirs, &|index| {
-                        Self::is_viewed(model, session, index)
-                    })
-                }
+                None => self.file_tree_rows(model, session, &self.folded_dirs),
             },
             // list belongs to the status screen (config rejects it here); a
             // stray value degrades to the tree
             FileLayout::Tree | FileLayout::List => {
-                tree::visible_rows_promoting(&Self::paths(model), &self.folded_dirs, &|index| {
-                    Self::is_viewed(model, session, index)
-                })
+                self.file_tree_rows(model, session, &self.folded_dirs)
             }
         }
     }
@@ -91,7 +91,7 @@ impl DiffView {
     /// step files read it from here.
     pub(crate) fn display_order(&self, model: &DiffModel, session: &Session) -> Vec<usize> {
         match self.layout {
-            FileLayout::Review => Self::review_groups(model, session),
+            FileLayout::Review => self.review_groups(model, session),
             FileLayout::Kinds => self.kind_groups(model, session),
             FileLayout::Walkthrough if self.active_walkthrough(session).is_some() => {
                 let stops = self
@@ -105,10 +105,7 @@ impl DiffView {
                     .collect();
             }
             FileLayout::Walkthrough | FileLayout::Tree | FileLayout::List => {
-                let rows =
-                    tree::visible_rows_promoting(&Self::paths(model), &BTreeSet::new(), &|index| {
-                        Self::is_viewed(model, session, index)
-                    });
+                let rows = self.file_tree_rows(model, session, &BTreeSet::new());
                 return rows.iter().filter_map(row_file_index).collect();
             }
         }
@@ -117,11 +114,50 @@ impl DiffView {
         .collect()
     }
 
-    fn paths(model: &DiffModel) -> Vec<&str> {
-        model.files.iter().map(|file| file.path.as_str()).collect()
+    /// The directory tree over the files the filter lets through, each row
+    /// keeping its model index.
+    fn file_tree_rows(
+        &self,
+        model: &DiffModel,
+        session: &Session,
+        folded: &BTreeSet<String>,
+    ) -> Vec<TreeRow> {
+        let (indices, paths): (Vec<usize>, Vec<&str>) = self
+            .shown_files(model, session)
+            .map(|(index, file)| (index, file.path.as_str()))
+            .unzip();
+        // the tree numbers files by their position in `paths`
+        let mut rows = tree::visible_rows_promoting(&paths, folded, &|at| {
+            indices
+                .get(at)
+                .is_some_and(|&index| Self::is_viewed(model, session, index))
+        });
+        for row in &mut rows {
+            if let TreeNode::File { index, .. } = &mut row.node
+                && let Some(&model_index) = indices.get(*index)
+            {
+                *index = model_index;
+            }
+        }
+        rows
     }
 
-    fn is_viewed(model: &DiffModel, session: &Session, index: usize) -> bool {
+    /// The files the filter lets through with their model indices, in diff
+    /// order. We keep the open file's row, so the sidebar cursor always has a
+    /// row that matches the pane.
+    pub(crate) fn shown_files<'a>(
+        &'a self,
+        model: &'a DiffModel,
+        session: &'a Session,
+    ) -> impl Iterator<Item = (usize, &'a FileDiff)> + 'a {
+        model
+            .files
+            .iter()
+            .enumerate()
+            .filter(move |(index, file)| *index == self.selected || self.shows(session, file))
+    }
+
+    pub(super) fn is_viewed(model: &DiffModel, session: &Session, index: usize) -> bool {
         model
             .files
             .get(index)
@@ -170,10 +206,10 @@ impl DiffView {
         rows
     }
 
-    fn review_groups(model: &DiffModel, session: &Session) -> Vec<(Bucket, Vec<usize>)> {
+    fn review_groups(&self, model: &DiffModel, session: &Session) -> Vec<(Bucket, Vec<usize>)> {
         let (mut fresh, mut viewed) = (Vec::new(), Vec::new());
-        for index in 0..model.files.len() {
-            if Self::is_viewed(model, session, index) {
+        for (index, file) in self.shown_files(model, session) {
+            if session.is_viewed(&file.path, &file.content_hash()) {
                 viewed.push(index);
             } else {
                 fresh.push(index);
@@ -188,7 +224,7 @@ impl DiffView {
     fn kind_groups(&self, model: &DiffModel, session: &Session) -> Vec<(Bucket, Vec<usize>)> {
         // `Kind::ALL` below is the display order
         let mut grouped: HashMap<Kind, Vec<usize>> = HashMap::new();
-        for (index, file) in model.files.iter().enumerate() {
+        for (index, file) in self.shown_files(model, session) {
             grouped
                 .entry(self.kind_of(&file.path))
                 .or_default()
@@ -215,7 +251,7 @@ impl DiffView {
     ) -> Vec<usize> {
         let groups = match bucket {
             Bucket::Kind(_) => self.kind_groups(model, session),
-            Bucket::ToReview | Bucket::Viewed => Self::review_groups(model, session),
+            Bucket::ToReview | Bucket::Viewed => self.review_groups(model, session),
         };
         groups
             .into_iter()
@@ -283,9 +319,13 @@ pub(super) fn next_unviewed_index(diff: &DiffView, review: &Review, wrap: bool) 
     // from
     let order = diff.display_order(model, session);
     let count = order.len();
-    let at = order.iter().position(|&index| index == diff.selected)?;
-    (1..=count)
-        .map(|step| at + step)
+    // the open file can be one the filter hides, so we then scan the whole list
+    let start = order
+        .iter()
+        .position(|&index| index == diff.selected)
+        .map_or(0, |at| at + 1);
+    (0..count)
+        .map(|step| start + step)
         .take_while(|&position| wrap || position < count)
         .filter_map(|position| order.get(position % count).copied())
         .find(|&index| !DiffView::is_viewed(model, session, index))

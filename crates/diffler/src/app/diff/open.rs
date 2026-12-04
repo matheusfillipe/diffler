@@ -116,6 +116,8 @@ impl App {
             self.config.ui.side_by_side,
         );
         view.bots = self.bot_filter();
+        view.filter = self.sidebar_filter;
+        view.select_first_shown(&self.review);
         view.mark_rows_dirty();
         match draft {
             Some(draft) if same_source => {

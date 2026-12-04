@@ -3,6 +3,7 @@ source: crates/diffler/src/ui/diff/cards.rs
 expression: render(&mut app).backend()
 ---
 " c add comment · r reply · m mark viewed · C see comment list · ? help                                                  "
+"  no bots   f change filter                                                                                             "
 " Files                           Diff                                                      Comments (1) · flat list     "
 " ▾ src                    +1 -1  modified  src/lib.rs · 1 comment             +1 -1 █████ ▌◐ alice why 42?              "
 "▌  ● lib.rs ·1            +1 -1  answer                                                                                 "
@@ -17,7 +18,6 @@ expression: render(&mut app).backend()
 "                                  ▌ it is the answer                                                                    "
 "                                  ▌                                                                                     "
 "                                    3    3 }                                                                            "
-"                                                                                                                        "
 "                                                                                                                        "
 "                                                                                                                        "
 "                                                                                                                        "

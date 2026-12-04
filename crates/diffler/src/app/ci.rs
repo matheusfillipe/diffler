@@ -1,10 +1,70 @@
 //! CI screens: the runs list and the run graph. Job-log handlers live with
 //! their screen state in [`super::ci_log`].
 
+use super::toggle_filter::{Toggle, ToggleFilter};
 use super::{App, CiRequest, Screen};
+use crate::ci::{CiRun, JobStatus};
 use crate::keymap::Action;
+use crate::transient::TransientKind;
+
+/// What the runs screen hides; the status page always lists every run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct RunFilter {
+    only_failed: bool,
+    only_branch: bool,
+}
+
+impl ToggleFilter for RunFilter {
+    const MENU: TransientKind = TransientKind::RunFilter;
+    const ALL: Action = Action::RunFilterAll;
+    const TOGGLES: &'static [Toggle<Self>] = &[
+        (
+            Action::RunFilterFailed,
+            |filter| &mut filter.only_failed,
+            "failed only",
+        ),
+        (
+            Action::RunFilterBranch,
+            |filter| &mut filter.only_branch,
+            "this branch only",
+        ),
+    ];
+
+    fn declines(self, app: &App, action: Action) -> Option<&'static str> {
+        (action == Action::RunFilterBranch && !self.only_branch && app.head.branch.is_none())
+            .then_some("check out a branch to list only its runs")
+    }
+}
 
 impl App {
+    /// The runs the runs screen lists; `runs_cursor` indexes into these.
+    pub(crate) fn listed_runs(&self) -> Vec<&CiRun> {
+        let filter = self.run_filter;
+        let branch = self.head.branch.as_deref();
+        self.runs
+            .iter()
+            .filter(|run| !filter.only_failed || run.status == JobStatus::Failed)
+            .filter(|run| !filter.only_branch || Some(run.branch.as_str()) == branch)
+            .collect()
+    }
+
+    pub(crate) fn apply_run_filter_action(&mut self, action: Action) {
+        let Some(filter) = self.toggled(self.run_filter, action) else {
+            return;
+        };
+        let selected = self
+            .listed_runs()
+            .get(self.runs_cursor)
+            .map(|run| run.id.clone());
+        self.run_filter = filter;
+        let listed = self.listed_runs();
+        self.runs_cursor = selected
+            .and_then(|id| listed.iter().position(|run| run.id == id))
+            .unwrap_or(0);
+        self.runs_scroll = 0;
+        self.search_rows_changed();
+    }
+
     pub(super) fn open_runs(&mut self) {
         if self.ci_remotes.is_empty() {
             self.info("no CI provider detected for this repo");
@@ -15,12 +75,15 @@ impl App {
         self.pending_ci = Some(CiRequest::Runs);
     }
 
-    pub(super) fn open_selected_run(&mut self) {
-        let Some(run) = self.runs.get(self.runs_cursor) else {
-            return;
-        };
+    fn open_selected_run(&mut self) {
+        if let Some(run) = self.listed_runs().get(self.runs_cursor).copied().cloned() {
+            self.open_run(&run);
+        }
+    }
+
+    pub(super) fn open_run(&mut self, run: &CiRun) {
         let id = run.id.clone();
-        self.open_run_remote = run.remote.clone();
+        self.open_run_remote.clone_from(&run.remote);
         self.open_run = Some(id.clone());
         self.extras = None;
         self.graph = Some(crate::graph::GraphView::new());
@@ -35,7 +98,9 @@ impl App {
         // so we re-seat the cursor by identity
         let anchor = self.status_cursor_anchor();
         self.runs = runs;
-        self.runs_cursor = self.runs_cursor.min(self.runs.len().saturating_sub(1));
+        self.runs_cursor = self
+            .runs_cursor
+            .min(self.listed_runs().len().saturating_sub(1));
         self.restore_status_cursor(anchor);
         if !self.pr_checked {
             self.pending_ci = Some(CiRequest::Pr);
@@ -89,7 +154,8 @@ impl App {
     }
 
     pub(super) fn dispatch_runs(&mut self, action: Action) {
-        if let Some(cursor) = super::list_motion(self.runs_cursor, self.runs.len(), action) {
+        let listed = self.listed_runs().len();
+        if let Some(cursor) = super::list_motion(self.runs_cursor, listed, action) {
             self.runs_cursor = cursor;
         } else if action == Action::Open {
             self.open_selected_run();
@@ -125,12 +191,7 @@ impl App {
             _ => {}
         }
         // folds and zooms move the nodes the search matches point at
-        if self.search.is_some() {
-            let rows = self.focused_search_rows();
-            if let Some(search) = self.search.as_mut() {
-                search.recompute(&rows);
-            }
-        }
+        self.search_rows_changed();
     }
 
     /// Activating a node opens that job's log for a CI run, or jumps to the
@@ -161,7 +222,7 @@ mod tests {
     use crate::app::CiRemote;
     use crate::ci::{CiJob, CiRun, JobId, JobStatus, RunDetail, RunId};
     use crate::config::LoadedConfig;
-    use crate::test_support::{Fixture, standard_fixture};
+    use crate::test_support::{Fixture, key, standard_fixture};
 
     fn app() -> (Fixture, App) {
         let fixture = standard_fixture();
@@ -193,6 +254,41 @@ mod tests {
             },
             url: None,
         }
+    }
+
+    #[test]
+    fn the_runs_filter_narrows_the_runs_screen_until_show_all() {
+        let (_fixture, mut app) = app();
+        let mut failed = run("1");
+        failed.status = JobStatus::Failed;
+        let mut elsewhere = run("2");
+        elsewhere.status = JobStatus::Failed;
+        elsewhere.branch = "topic".into();
+        app.runs = vec![failed, elsewhere, run("3")];
+        app.ci_remotes = vec![github_remote()];
+        app.open_runs();
+        let listed = |app: &App| -> Vec<String> {
+            app.listed_runs()
+                .iter()
+                .map(|run| run.id.0.clone())
+                .collect()
+        };
+        for c in "fx".chars() {
+            app.handle(key(c));
+        }
+        assert_eq!(listed(&app), ["1", "2"]);
+        for c in "fb".chars() {
+            app.handle(key(c));
+        }
+        assert_eq!(
+            listed(&app),
+            ["1"],
+            "only the checked-out branch's failed run"
+        );
+        for c in "fa".chars() {
+            app.handle(key(c));
+        }
+        assert_eq!(listed(&app).len(), 3);
     }
 
     #[test]

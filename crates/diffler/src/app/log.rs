@@ -6,8 +6,42 @@ use diffler_core::vcs::{LogEntry, VcsError};
 
 use super::file::{FileHistory, HistoryNext, HistoryRequest};
 use super::rowsel::{RowSelect, RowText};
+use super::toggle_filter::{Toggle, ToggleFilter};
 use super::{App, Screen};
 use crate::keymap::Action;
+use crate::transient::TransientKind;
+
+/// What the log hides; it lasts the session.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct LogFilter {
+    only_mine: bool,
+    hide_merges: bool,
+}
+
+impl ToggleFilter for LogFilter {
+    const MENU: TransientKind = TransientKind::LogFilter;
+    const ALL: Action = Action::LogFilterAll;
+    const TOGGLES: &'static [Toggle<Self>] = &[
+        (
+            Action::LogFilterMine,
+            |filter| &mut filter.only_mine,
+            "mine only",
+        ),
+        (
+            Action::LogFilterMerges,
+            |filter| &mut filter.hide_merges,
+            "no merges",
+        ),
+    ];
+
+    /// A file's history keeps every version, since its rows follow the file's renames.
+    fn declines(self, app: &App, _action: Action) -> Option<&'static str> {
+        app.log
+            .as_ref()
+            .is_some_and(|log| log.file.is_some())
+            .then_some("open the commit log to filter commits")
+    }
+}
 
 /// How much history one log screen loads (neogit's default max-count).
 pub(super) const LOG_LIMIT: usize = 256;
@@ -108,12 +142,63 @@ impl App {
     fn load_log(&self, all_branches: bool) -> Result<LogHistory, VcsError> {
         let entries = self.review.vcs.log(LOG_LIMIT, all_branches)?;
         let head = self.review.vcs.resolve("HEAD").ok();
-        Ok(LogHistory {
+        Ok(self.filtered(LogHistory {
             graph: loggraph::layout(&entries, head.as_deref()),
             entries,
             head,
             remotes: self.review.vcs.remotes().unwrap_or_default(),
-        })
+        }))
+    }
+
+    /// We drop the graph while the filter narrows the log, since its lanes
+    /// join commits the filter hides.
+    fn filtered(&self, mut history: LogHistory) -> LogHistory {
+        let filter = self.log_filter;
+        if filter.is_all() {
+            return history;
+        }
+        let me = filter.only_mine.then(|| self.user_name()).flatten();
+        history.entries.retain(|entry| {
+            (!filter.hide_merges || entry.parents.len() < 2)
+                && (!filter.only_mine || me == Some(entry.author.as_str()))
+        });
+        history.graph = Vec::new();
+        history
+    }
+
+    /// We keep the author name once we found it, since jj spawns a process to answer it.
+    fn user_name(&self) -> Option<&str> {
+        if self.user_name.get().is_none()
+            && let Some(name) = self.review.vcs.user_name()
+        {
+            let _ = self.user_name.set(name);
+        }
+        self.user_name.get().map(String::as_str)
+    }
+
+    pub(crate) fn apply_log_filter_action(&mut self, action: Action) {
+        let Some(filter) = self.toggled(self.log_filter, action) else {
+            return;
+        };
+        if filter.only_mine && self.user_name().is_none() {
+            self.info("set user.name to list only your commits");
+            return;
+        }
+        let selected = self
+            .log
+            .as_ref()
+            .and_then(|log| log.entries.get(log.cursor))
+            .map(|entry| entry.oid.clone());
+        self.log_filter = filter;
+        self.refresh_log();
+        if let Some(log) = self.log.as_mut() {
+            if let Some(at) = selected.and_then(|oid| log.entries.iter().position(|e| e.oid == oid))
+            {
+                log.cursor = at;
+            }
+            log.scroll = 0;
+        }
+        self.search_rows_changed();
     }
 
     pub(crate) fn open_log(&mut self, all_branches: bool) {
@@ -374,6 +459,52 @@ mod tests {
         app.handle(key('l'));
         app.handle(key('l'));
         app
+    }
+
+    #[test]
+    fn the_log_filter_drops_merges_and_keeps_only_my_commits() {
+        let fixture = log_fixture();
+        let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+        let parent = head.parent(0).unwrap();
+        let time = git2::Time::new(1_700_000_100, 0);
+        let other = git2::Signature::new("someone", "someone@example.com", &time).unwrap();
+        fixture
+            .repo
+            .commit(
+                Some("HEAD"),
+                &other,
+                &other,
+                "merge the topic",
+                &head.tree().unwrap(),
+                &[&head, &parent],
+            )
+            .unwrap();
+        let mut app = open_log(&fixture);
+        let subjects = |app: &App| -> Vec<String> {
+            let log = app.log.as_ref().unwrap();
+            log.entries
+                .iter()
+                .map(|entry| entry.subject.clone())
+                .collect()
+        };
+        assert_eq!(subjects(&app).len(), 4);
+        app.handle(key('f'));
+        app.handle(key('M'));
+        assert!(!subjects(&app).contains(&"merge the topic".to_owned()));
+        assert_eq!(subjects(&app).len(), 3);
+        assert!(
+            app.log.as_ref().unwrap().graph.is_empty(),
+            "no lanes while filtered"
+        );
+        app.handle(key('f'));
+        app.handle(key('M'));
+        app.handle(key('f'));
+        app.handle(key('m'));
+        assert_eq!(subjects(&app).len(), 3, "someone else's merge is not mine");
+        app.handle(key('f'));
+        app.handle(key('a'));
+        assert_eq!(subjects(&app).len(), 4);
+        assert!(!app.log.as_ref().unwrap().graph.is_empty());
     }
 
     #[test]

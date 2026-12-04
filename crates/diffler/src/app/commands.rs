@@ -35,13 +35,7 @@ impl App {
                 chord: render_chord(chord),
             })
             .collect();
-        for kind in TransientKind::ALL {
-            let Some(prefix) = keymap
-                .prefix_chord(kind)
-                .filter(|_| self.offers_transient(kind))
-            else {
-                continue;
-            };
+        for (prefix, kind) in self.reachable_menus() {
             commands.extend(
                 self.transient(kind)
                     .flat_entries()
@@ -63,6 +57,16 @@ impl App {
                 }),
         );
         commands
+    }
+
+    /// Each menu a prefix key opens on this screen, with that key.
+    pub(crate) fn reachable_menus(&self) -> Vec<(String, TransientKind)> {
+        let keymap = self.active_keymap();
+        TransientKind::ALL
+            .into_iter()
+            .filter(|kind| self.offers_transient(*kind))
+            .filter_map(|kind| Some((keymap.prefix_chord(kind)?, self.menu_in_view(kind))))
+            .collect()
     }
 }
 

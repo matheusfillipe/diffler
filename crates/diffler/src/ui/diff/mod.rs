@@ -25,10 +25,11 @@ use self::comments::{draw_comments, pane_author_orders};
 use self::pane::{FigureRaster, draw_pane, patch_figure_copy_text, rasterize_figures};
 use self::references::draw_references;
 use self::sidebar::draw_sidebar;
-use crate::app::{App, DiffView, Divider, PaneWidths};
+use crate::app::{App, DiffView, Divider, PaneWidths, ToggleFilter};
 use crate::keymap::Action;
 use crate::search::Search;
 use crate::theme::Theme;
+use crate::transient::TransientKind;
 use crate::ui::Hint;
 use crate::ui::diff_render::cursor_band;
 use crate::ui::status_bar;
@@ -43,7 +44,10 @@ const HINTS: &[Hint] = &[
 ];
 
 pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
-    let (body, bar) = super::screen_chrome(frame, app, HINTS);
+    let header = filter_line(app);
+    let (body, bar) = super::screen_chrome_with(frame, app, HINTS, header);
+    let file_filter_key = app.menu_chord(TransientKind::FileFilter);
+    let comment_filter_key = app.menu_chord(TransientKind::CommentFilter);
 
     let open_figure_hint = app.active_keymap().chord_for(Action::OpenFigureGraph);
     let suggest_key = app.active_keymap().chord_for(Action::AddSuggestion);
@@ -104,6 +108,8 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
             author_orders,
             avatars: AvatarCtx::new(avatar_states, human_author, covered),
             suggest_key,
+            file_filter_key,
+            comment_filter_key,
         };
         draw_body(frame, body, &ctx, diff);
     }
@@ -135,6 +141,23 @@ struct RenderCtx<'a> {
     avatars: AvatarCtx<'a>,
     /// The composer's footer names this key for adding a suggestion.
     suggest_key: Option<String>,
+    /// The keys the empty file and comment lists name for changing their filter.
+    file_filter_key: Option<String>,
+    comment_filter_key: Option<String>,
+}
+
+/// The line above the screen that names what the file and comment filters hide.
+fn filter_line(app: &App) -> Option<Line<'static>> {
+    let diff = app.diff.as_ref()?;
+    let mut parts = Vec::new();
+    if !diff.lists_stops(app.review.session_for(&diff.source)) {
+        parts.extend(diff.filter.describe());
+    }
+    if diff.comments_open {
+        parts.extend(app.comment_filter().describe());
+    }
+    let menu = app.menu_in_view(TransientKind::FileFilter);
+    (!parts.is_empty()).then(|| super::filter_header(app, &parts, menu))
 }
 
 #[derive(Clone, Copy)]

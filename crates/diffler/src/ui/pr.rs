@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -15,6 +16,7 @@ use crate::app::{App, REPLY_LANE};
 use crate::ci::{PrState, PrVerdict, ReviewerCandidate};
 use crate::keymap::Action;
 use crate::theme::Theme;
+use crate::transient::TransientKind;
 use crate::ui::Hint;
 use crate::ui::diff::avatars::AvatarCtx;
 use crate::ui::diff::cards::{author_color, md_span};
@@ -30,10 +32,13 @@ const HINTS: &[Hint] = &[
 ];
 
 pub(super) fn draw(frame: &mut Frame<'_>, app: &mut App) {
-    let (header, body, bar) = super::screen_chrome_with_header(frame, app, HINTS);
+    let filter = super::toggle_filter_header(app, app.comment_filter());
+    let (area, bar) = super::screen_chrome_with(frame, app, HINTS, filter);
+    let [header, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
     let show_avatars = app.avatars_shown();
     let covered = app.modal.is_some() || app.which_key_panel().is_some();
     let comment_key = app.active_keymap().chord_for(Action::Comment);
+    let filter_key = app.menu_chord(TransientKind::CommentFilter);
     let refresh_key = app.active_keymap().chord_for(Action::Refresh);
     let request_key = app.active_keymap().chord_for(Action::RequestReviewer);
     let highlighter = Arc::clone(&app.highlighter);
@@ -68,6 +73,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, app: &mut App) {
         width: body.width,
         selected: page.item_at_cursor(),
         comment_key: comment_key.as_deref(),
+        filter_key: filter_key.as_deref(),
         refresh_key: refresh_key.as_deref(),
         request_key: request_key.as_deref(),
     };
@@ -120,6 +126,7 @@ struct LineCtx<'a> {
     width: u16,
     selected: Option<PrItem>,
     comment_key: Option<&'a str>,
+    filter_key: Option<&'a str>,
     refresh_key: Option<&'a str>,
     request_key: Option<&'a str>,
 }
@@ -179,6 +186,13 @@ impl LineCtx<'_> {
                     Some(key) => format!("  no comments yet, {key} to add one"),
                     None => "  no comments yet".to_owned(),
                 },
+                dim,
+            ),
+            PrLine::EveryNoteFiltered => Line::styled(
+                format!(
+                    " {}",
+                    super::filtered_empty_text("comment", self.filter_key)
+                ),
                 dim,
             ),
             PrLine::Loading => Line::styled("  loading the conversation…", dim),
@@ -456,6 +470,27 @@ mod tests {
         empty.body.clear();
         app.on_pr_conversation(7, &Ok(Box::new(empty)));
         insta::assert_snapshot!(screen(&mut app, 80, 14));
+    }
+
+    #[test]
+    fn a_conversation_of_hidden_bots_names_the_filter_key() {
+        let (_fixture, mut app) = page_app();
+        let mut bots_only = conversation(7);
+        bots_only.notes = vec![crate::app::pr_page::tests::note(
+            "b1",
+            "ci[bot]",
+            "lint passed",
+        )];
+        app.on_pr_conversation(7, &Ok(Box::new(bots_only)));
+        for c in "fb".chars() {
+            app.handle(crate::test_support::key(c));
+        }
+        let shown = screen(&mut app, 80, 20);
+        assert!(shown.contains("no bots"), "{shown}");
+        assert!(
+            shown.contains("every comment is filtered, f to change filter"),
+            "{shown}"
+        );
     }
 
     #[test]

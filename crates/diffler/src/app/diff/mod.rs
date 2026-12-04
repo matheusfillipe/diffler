@@ -4,6 +4,7 @@
 //! materializes the visible slice.
 
 mod comments;
+mod filter;
 mod focus;
 mod folds;
 pub(super) mod lens;
@@ -33,6 +34,7 @@ use diffler_core::walkthrough::Located;
 use super::composer::{Composer, ComposerKind};
 use super::rowsel::{RowSelect, RowText};
 pub use comments::{CommentFacts, CommentGrouping, CommentPaneRow, group_comment_rows};
+pub(crate) use filter::{FileFilter, open_comment_count};
 pub(crate) use rowref::RowPositions;
 pub use rows::{
     CommentLine, DiffRow, Placement, REPLY_LANE, RowCopy, SplitRow, SplitSide, blocks_of,
@@ -165,6 +167,9 @@ pub struct DiffView {
     pub(crate) comments_open: bool,
     pub(crate) comments_cursor: usize,
     pub(crate) bots: crate::app::bots::BotFilter,
+    pub(crate) hide_resolved_comments: bool,
+    /// What the file sidebar hides, copied from the app's live filter.
+    pub(crate) filter: FileFilter,
     pub(crate) comments_scroll: usize,
     pub(crate) comments_rect: ratatui::layout::Rect,
     /// Last render's comment-sidebar line -> row index (into
@@ -285,6 +290,8 @@ impl DiffView {
             comments_open: false,
             comments_cursor: 0,
             bots: crate::app::bots::BotFilter::default(),
+            hide_resolved_comments: false,
+            filter: FileFilter::default(),
             comments_scroll: 0,
             comments_rect: ratatui::layout::Rect::default(),
             comment_lines: Vec::new(),

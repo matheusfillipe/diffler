@@ -17,10 +17,6 @@ const MENU: [(Action, PrFilterOption); 8] = [
     (Action::PrFilterSearch, PrFilterOption::Search),
 ];
 
-pub(crate) fn is_pr_filter_action(action: Action) -> bool {
-    action == Action::PrFilterAll || MENU.iter().any(|(entry, _)| *entry == action)
-}
-
 /// `[prs] default_filter` narrowed to what `kind` can apply, with a warning
 /// when we had to fall back to every open PR.
 pub(crate) fn startup_filter(
