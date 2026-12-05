@@ -121,6 +121,9 @@ impl PrPage {
     }
 
     pub(crate) fn notes_hidden(&self) -> usize {
+        if self.bots.bots != crate::narrow::Narrow::Hide {
+            return 0;
+        }
         self.conversation.as_ref().map_or(0, |conversation| {
             conversation
                 .notes

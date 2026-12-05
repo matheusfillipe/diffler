@@ -5,34 +5,41 @@ use super::toggle_filter::{Toggle, ToggleFilter};
 use super::{App, CiRequest, Screen};
 use crate::ci::{CiRun, JobStatus};
 use crate::keymap::Action;
+use crate::narrow::Narrow;
 use crate::transient::TransientKind;
 
 /// What the runs screen hides; the status page always lists every run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct RunFilter {
-    only_failed: bool,
-    only_branch: bool,
+    failed: Narrow,
+    this_branch: Narrow,
 }
 
 impl ToggleFilter for RunFilter {
     const MENU: TransientKind = TransientKind::RunFilter;
     const ALL: Action = Action::RunFilterAll;
     const TOGGLES: &'static [Toggle<Self>] = &[
-        (
-            Action::RunFilterFailed,
-            |filter| &mut filter.only_failed,
-            "failed only",
-        ),
-        (
-            Action::RunFilterBranch,
-            |filter| &mut filter.only_branch,
-            "this branch only",
-        ),
+        Toggle {
+            action: Action::RunFilterFailed,
+            field: |filter| &mut filter.failed,
+            press: Narrow::Only,
+            hiding: "no failed",
+            only: "failed only",
+        },
+        Toggle {
+            action: Action::RunFilterBranch,
+            field: |filter| &mut filter.this_branch,
+            press: Narrow::Only,
+            hiding: "other branches only",
+            only: "this branch only",
+        },
     ];
 
     fn declines(self, app: &App, action: Action) -> Option<&'static str> {
-        (action == Action::RunFilterBranch && !self.only_branch && app.head.branch.is_none())
-            .then_some("check out a branch to list only its runs")
+        (action == Action::RunFilterBranch
+            && self.this_branch == Narrow::Off
+            && app.head.branch.is_none())
+        .then_some("check out a branch to list only its runs")
     }
 }
 
@@ -43,13 +50,17 @@ impl App {
         let branch = self.head.branch.as_deref();
         self.runs
             .iter()
-            .filter(|run| !filter.only_failed || run.status == JobStatus::Failed)
-            .filter(|run| !filter.only_branch || Some(run.branch.as_str()) == branch)
+            .filter(|run| filter.failed.keeps(run.status == JobStatus::Failed))
+            .filter(|run| {
+                filter
+                    .this_branch
+                    .keeps(Some(run.branch.as_str()) == branch)
+            })
             .collect()
     }
 
-    pub(crate) fn apply_run_filter_action(&mut self, action: Action) {
-        let Some(filter) = self.toggled(self.run_filter, action) else {
+    pub(crate) fn apply_run_filter_action(&mut self, action: Action, reversed: bool) {
+        let Some(filter) = self.toggled(self.run_filter, action, reversed) else {
             return;
         };
         let selected = self

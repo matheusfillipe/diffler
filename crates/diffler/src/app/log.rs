@@ -9,29 +9,34 @@ use super::rowsel::{RowSelect, RowText};
 use super::toggle_filter::{Toggle, ToggleFilter};
 use super::{App, Screen};
 use crate::keymap::Action;
+use crate::narrow::Narrow;
 use crate::transient::TransientKind;
 
 /// What the log hides; it lasts the session.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct LogFilter {
-    only_mine: bool,
-    hide_merges: bool,
+    mine: Narrow,
+    merges: Narrow,
 }
 
 impl ToggleFilter for LogFilter {
     const MENU: TransientKind = TransientKind::LogFilter;
     const ALL: Action = Action::LogFilterAll;
     const TOGGLES: &'static [Toggle<Self>] = &[
-        (
-            Action::LogFilterMine,
-            |filter| &mut filter.only_mine,
-            "mine only",
-        ),
-        (
-            Action::LogFilterMerges,
-            |filter| &mut filter.hide_merges,
-            "no merges",
-        ),
+        Toggle {
+            action: Action::LogFilterMine,
+            field: |filter| &mut filter.mine,
+            press: Narrow::Only,
+            hiding: "not mine",
+            only: "mine only",
+        },
+        Toggle {
+            action: Action::LogFilterMerges,
+            field: |filter| &mut filter.merges,
+            press: Narrow::Hide,
+            hiding: "no merges",
+            only: "merges only",
+        },
     ];
 
     /// A file's history keeps every version, since its rows follow the file's renames.
@@ -157,10 +162,12 @@ impl App {
         if filter.is_all() {
             return history;
         }
-        let me = filter.only_mine.then(|| self.user_name()).flatten();
+        let me = (filter.mine != Narrow::Off)
+            .then(|| self.user_name())
+            .flatten();
         history.entries.retain(|entry| {
-            (!filter.hide_merges || entry.parents.len() < 2)
-                && (!filter.only_mine || me == Some(entry.author.as_str()))
+            filter.merges.keeps(entry.parents.len() > 1)
+                && filter.mine.keeps(me == Some(entry.author.as_str()))
         });
         history.graph = Vec::new();
         history
@@ -176,12 +183,12 @@ impl App {
         self.user_name.get().map(String::as_str)
     }
 
-    pub(crate) fn apply_log_filter_action(&mut self, action: Action) {
-        let Some(filter) = self.toggled(self.log_filter, action) else {
+    pub(crate) fn apply_log_filter_action(&mut self, action: Action, reversed: bool) {
+        let Some(filter) = self.toggled(self.log_filter, action, reversed) else {
             return;
         };
-        if filter.only_mine && self.user_name().is_none() {
-            self.info("set user.name to list only your commits");
+        if filter.mine != Narrow::Off && self.user_name().is_none() {
+            self.info("set user.name to filter by your commits");
             return;
         }
         let selected = self
@@ -505,6 +512,18 @@ mod tests {
         app.handle(key('a'));
         assert_eq!(subjects(&app).len(), 4);
         assert!(!app.log.as_ref().unwrap().graph.is_empty());
+        for c in "f!m".chars() {
+            app.handle(key(c));
+        }
+        assert_eq!(
+            subjects(&app),
+            ["merge the topic"],
+            "f!m keeps what is not mine"
+        );
+        for c in "f!mf!M".chars() {
+            app.handle(key(c));
+        }
+        assert_eq!(subjects(&app), ["merge the topic"], "f!M keeps only merges");
     }
 
     #[test]

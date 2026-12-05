@@ -2,15 +2,17 @@
 
 use crate::ci::{PrFilter, PrFilterOption, PrPreset, ProviderKind, PullRequest};
 use crate::keymap::Action;
+use crate::narrow::Narrow;
 use crate::transient::TransientMarks;
 
+use super::toggle_filter::points_reversed;
 use super::{App, CiRequest, InputOp};
 
 const MENU: [(Action, PrFilterOption); 8] = [
     (Action::PrFilterReview, PrFilterOption::Review),
     (Action::PrFilterMine, PrFilterOption::Mine),
     (Action::PrFilterInvolves, PrFilterOption::Involves),
-    (Action::PrFilterNoDrafts, PrFilterOption::HideDrafts),
+    (Action::PrFilterNoDrafts, PrFilterOption::Drafts),
     (Action::PrFilterPassing, PrFilterOption::PassingChecks),
     (Action::PrFilterLabel, PrFilterOption::Label),
     (Action::PrFilterAuthor, PrFilterOption::Author),
@@ -86,7 +88,7 @@ impl App {
             .then(|| "clear the search to use this filter".to_owned())
     }
 
-    pub(crate) fn pr_filter_marks(&self) -> TransientMarks {
+    pub(crate) fn pr_filter_marks(&self, reversed: bool) -> TransientMarks {
         let filter = &self.pr_filter;
         let all = (filter.preset == PrPreset::All).then_some(Action::PrFilterAll);
         let on = all
@@ -97,15 +99,24 @@ impl App {
                     .map(|(action, _)| *action),
             )
             .collect();
+        let reversed = points_reversed(filter.drafts, Narrow::Hide, reversed)
+            .then_some(Action::PrFilterNoDrafts)
+            .into_iter()
+            .collect();
         let unavailable = MENU
             .iter()
             .filter(|(_, option)| self.declines(*option).is_some())
             .map(|(action, _)| *action)
             .collect();
-        TransientMarks { on, unavailable }
+        TransientMarks {
+            on,
+            unavailable,
+            reversed,
+        }
     }
 
-    pub(crate) fn apply_pr_filter_action(&mut self, action: Action) {
+    /// `reversed` turns drafts the other way; the other entries ignore it.
+    pub(crate) fn apply_pr_filter_action(&mut self, action: Action, reversed: bool) {
         let option = MENU
             .iter()
             .find(|(entry, _)| *entry == action)
@@ -124,7 +135,9 @@ impl App {
             Action::PrFilterReview => preset(&mut filter, PrPreset::Review),
             Action::PrFilterMine => preset(&mut filter, PrPreset::Mine),
             Action::PrFilterInvolves => preset(&mut filter, PrPreset::Involves),
-            Action::PrFilterNoDrafts => filter.hide_drafts = !filter.hide_drafts,
+            Action::PrFilterNoDrafts => {
+                filter.drafts = filter.drafts.pressed(Narrow::Hide.reversed_if(reversed));
+            }
             Action::PrFilterPassing => filter.passing_checks = !filter.passing_checks,
             Action::PrFilterLabel if filter.label.is_some() => filter.label = None,
             Action::PrFilterAuthor if filter.author.is_some() => filter.author = None,
@@ -224,35 +237,51 @@ mod tests {
     #[test]
     fn a_preset_replaces_the_last_and_refetches() {
         let mut app = app();
-        app.apply_pr_filter_action(Action::PrFilterReview);
+        app.apply_pr_filter_action(Action::PrFilterReview, false);
         assert_eq!(app.pr_filter.preset, PrPreset::Review);
         assert_eq!(
             requested(&app),
             Some(PrFilter::from_preset(PrPreset::Review))
         );
         app.pending_ci = None;
-        app.apply_pr_filter_action(Action::PrFilterMine);
+        app.apply_pr_filter_action(Action::PrFilterMine, false);
         assert_eq!(requested(&app), Some(PrFilter::from_preset(PrPreset::Mine)));
     }
 
     #[test]
     fn a_toggle_pressed_twice_turns_off() {
         let mut app = app();
-        app.apply_pr_filter_action(Action::PrFilterNoDrafts);
-        assert!(app.pr_filter.hide_drafts);
-        app.apply_pr_filter_action(Action::PrFilterNoDrafts);
+        app.apply_pr_filter_action(Action::PrFilterNoDrafts, false);
+        assert_eq!(app.pr_filter.drafts, Narrow::Hide);
+        app.apply_pr_filter_action(Action::PrFilterNoDrafts, false);
         assert!(app.pr_filter.is_all());
+    }
+
+    #[test]
+    fn a_reversed_drafts_press_shows_only_drafts_and_relabels_the_entry() {
+        let mut app = app();
+        assert_eq!(
+            app.pr_filter_marks(true).reversed,
+            [Action::PrFilterNoDrafts]
+        );
+        app.apply_pr_filter_action(Action::PrFilterNoDrafts, true);
+        assert_eq!(app.pr_filter.drafts, Narrow::Only);
+        assert_eq!(
+            app.pr_filter_marks(false).reversed,
+            [Action::PrFilterNoDrafts],
+            "the lit entry names the way it points"
+        );
     }
 
     #[test]
     fn a_label_prompts_then_a_second_press_clears_it() {
         let mut app = app();
-        app.apply_pr_filter_action(Action::PrFilterLabel);
+        app.apply_pr_filter_action(Action::PrFilterLabel, false);
         assert!(app.modal.is_some(), "the label prompt opens");
         app.modal = None;
         app.submit_pr_filter(PrFilterOption::Label, "backend");
         assert_eq!(app.pr_filter.label.as_deref(), Some("backend"));
-        app.apply_pr_filter_action(Action::PrFilterLabel);
+        app.apply_pr_filter_action(Action::PrFilterLabel, false);
         assert_eq!(app.pr_filter.label, None);
         assert!(app.modal.is_none(), "clearing asks nothing");
     }
@@ -261,7 +290,7 @@ mod tests {
     fn an_empty_search_clears_it() {
         let mut app = app();
         app.submit_pr_filter(PrFilterOption::Search, "is:closed");
-        app.apply_pr_filter_action(Action::PrFilterSearch);
+        app.apply_pr_filter_action(Action::PrFilterSearch, false);
         let Some(super::super::Modal::Input { buffer, .. }) = app.modal.as_mut() else {
             panic!("the search prompt opens");
         };
@@ -274,7 +303,7 @@ mod tests {
     fn a_preset_drops_a_raw_search() {
         let mut app = app();
         app.submit_pr_filter(PrFilterOption::Search, "is:closed");
-        app.apply_pr_filter_action(Action::PrFilterMine);
+        app.apply_pr_filter_action(Action::PrFilterMine, false);
         assert_eq!(app.pr_filter, PrFilter::from_preset(PrPreset::Mine));
     }
 
@@ -282,12 +311,12 @@ mod tests {
     fn a_raw_search_greys_and_declines_the_toggles() {
         let mut app = app();
         app.submit_pr_filter(PrFilterOption::Search, "is:closed");
-        let marks = app.pr_filter_marks();
+        let marks = app.pr_filter_marks(false);
         assert!(marks.unavailable.contains(&Action::PrFilterNoDrafts));
         assert!(!marks.unavailable.contains(&Action::PrFilterMine));
         app.pending_ci = None;
-        app.apply_pr_filter_action(Action::PrFilterNoDrafts);
-        assert!(!app.pr_filter.hide_drafts);
+        app.apply_pr_filter_action(Action::PrFilterNoDrafts, false);
+        assert_eq!(app.pr_filter.drafts, Narrow::Off);
         assert!(app.pending_ci.is_none());
     }
 
@@ -296,12 +325,12 @@ mod tests {
         let mut app = app();
         on(&mut app, ProviderKind::GitLab);
         assert!(
-            app.pr_filter_marks()
+            app.pr_filter_marks(false)
                 .unavailable
                 .contains(&Action::PrFilterPassing)
         );
         app.pending_ci = None;
-        app.apply_pr_filter_action(Action::PrFilterPassing);
+        app.apply_pr_filter_action(Action::PrFilterPassing, false);
         assert!(app.pr_filter.is_all());
         assert!(app.pending_ci.is_none());
         assert!(
@@ -324,10 +353,10 @@ mod tests {
     #[test]
     fn marks_name_the_active_preset_and_toggles() {
         let mut app = app();
-        app.apply_pr_filter_action(Action::PrFilterReview);
-        app.apply_pr_filter_action(Action::PrFilterNoDrafts);
+        app.apply_pr_filter_action(Action::PrFilterReview, false);
+        app.apply_pr_filter_action(Action::PrFilterNoDrafts, false);
         assert_eq!(
-            app.pr_filter_marks().on,
+            app.pr_filter_marks(false).on,
             [Action::PrFilterReview, Action::PrFilterNoDrafts]
         );
     }

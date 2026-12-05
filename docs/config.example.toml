@@ -219,11 +219,13 @@
 # untracked = "u"         # press again to show untracked files
 # viewed = "v"            # press again to show viewed files
 # commented = "c"         # only files with open comments
+# reverse = "!"           # the next key flips: show only what it hides, or hide what it shows only
 
 [keys.comment_filter]
 # all = "a"               # every comment, bots and resolved ones too
 # bots = "b"              # the same toggle as toggle_bots
 # resolved = "r"          # press again to show resolved comments
+# reverse = "!"
 
 [keys.log]
 # visual_select = "V"
@@ -241,11 +243,13 @@
 # all = "a"                # every commit
 # mine = "m"               # only commits whose author is your user.name
 # merges = "M"             # press again to show merge commits
+# reverse = "!"
 
 [keys.run_filter]
 # all = "a"                # every CI run
 # failed = "x"             # only failed runs
 # branch = "b"             # only runs of the checked-out branch
+# reverse = "!"
 
 # The whole-file view, reached with the file picker or by blaming a file.
 [keys.file]
@@ -309,6 +313,7 @@
 # label = "l"
 # author = "u"
 # search = "/"            # a raw GitHub search, GitHub only
+# reverse = "!"           # the next d shows only drafts
 
 [keys.pr]
 # open = "<cr>"           # open the pull request's diff

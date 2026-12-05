@@ -68,7 +68,7 @@ pub fn capabilities_for(kind: ProviderKind) -> Capabilities {
 const LIST_API_FILTERS: &[PrFilterOption] = &[
     PrFilterOption::Review,
     PrFilterOption::Mine,
-    PrFilterOption::HideDrafts,
+    PrFilterOption::Drafts,
     PrFilterOption::Label,
     PrFilterOption::Author,
 ];

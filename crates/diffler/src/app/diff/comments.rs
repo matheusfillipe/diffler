@@ -10,30 +10,35 @@ use super::{DiffRow, DiffView, Pane};
 use crate::app::toggle_filter::{Toggle, ToggleFilter};
 use crate::app::{App, Screen};
 use crate::keymap::Action;
+use crate::narrow::Narrow;
 use crate::transient::TransientKind;
 
 /// What the comment lists hide. Resolved threads stay in the diff, where
 /// they mark the code they talk about.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct CommentFilter {
-    hide_bots: bool,
-    hide_resolved: bool,
+    bots: Narrow,
+    resolved: Narrow,
 }
 
 impl ToggleFilter for CommentFilter {
     const MENU: TransientKind = TransientKind::CommentFilter;
     const ALL: Action = Action::CommentFilterAll;
     const TOGGLES: &'static [Toggle<Self>] = &[
-        (
-            Action::ToggleBots,
-            |filter| &mut filter.hide_bots,
-            "no bots",
-        ),
-        (
-            Action::CommentFilterResolved,
-            |filter| &mut filter.hide_resolved,
-            "no resolved",
-        ),
+        Toggle {
+            action: Action::ToggleBots,
+            field: |filter| &mut filter.bots,
+            press: Narrow::Hide,
+            hiding: "no bots",
+            only: "bots only",
+        },
+        Toggle {
+            action: Action::CommentFilterResolved,
+            field: |filter| &mut filter.resolved,
+            press: Narrow::Hide,
+            hiding: "no resolved",
+            only: "resolved only",
+        },
     ];
 
     fn declines(self, app: &App, action: Action) -> Option<&'static str> {
@@ -46,9 +51,9 @@ impl DiffView {
     /// Whether the comment list shows `comment`, which the pane draws and the
     /// cursor indexes alike.
     pub(crate) fn lists_comment(&self, comment: &diffler_core::session::Comment) -> bool {
-        let hidden_resolved =
-            self.hide_resolved_comments && comment.status == CommentStatus::Resolved;
-        !hidden_resolved && !self.bots.hides_thread(comment)
+        self.resolved_comments
+            .keeps(comment.status == CommentStatus::Resolved)
+            && !self.bots.hides_thread(comment)
     }
 }
 
@@ -310,26 +315,26 @@ impl App {
     pub(crate) fn comment_filter(&self) -> CommentFilter {
         let on_pr_page = self.screen() == Screen::Pr;
         CommentFilter {
-            hide_bots: self.hides_bots(),
-            hide_resolved: !on_pr_page
-                && self
-                    .diff
-                    .as_ref()
-                    .is_some_and(|diff| diff.hide_resolved_comments),
+            bots: self.bots(),
+            resolved: self
+                .diff
+                .as_ref()
+                .filter(|_| !on_pr_page)
+                .map_or(Narrow::Off, |diff| diff.resolved_comments),
         }
     }
 
-    pub(crate) fn apply_comment_filter_action(&mut self, action: Action) {
-        let Some(filter) = self.toggled(self.comment_filter(), action) else {
+    pub(crate) fn apply_comment_filter_action(&mut self, action: Action, reversed: bool) {
+        let Some(filter) = self.toggled(self.comment_filter(), action, reversed) else {
             return;
         };
-        if filter.hide_bots != self.hides_bots() {
-            self.set_hide_bots(filter.hide_bots);
+        if filter.bots != self.bots() {
+            self.set_bots(filter.bots);
         }
         let selected = self.selected_comment_id();
         let on_pr_page = self.screen() == Screen::Pr;
         if let Some(diff) = self.diff.as_mut().filter(|_| !on_pr_page) {
-            diff.hide_resolved_comments = filter.hide_resolved;
+            diff.resolved_comments = filter.resolved;
         }
         self.relist_comments(selected);
     }

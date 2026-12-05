@@ -362,7 +362,7 @@ mod tests {
         let mut app = prs_app(&fixture);
         app.pr_filter = crate::ci::PrFilter {
             preset: crate::ci::PrPreset::Review,
-            hide_drafts: true,
+            drafts: crate::narrow::Narrow::Hide,
             label: Some("backend".to_owned()),
             ..crate::ci::PrFilter::default()
         };
@@ -377,7 +377,7 @@ mod tests {
         let fixture = standard_fixture();
         let mut app = prs_app(&fixture);
         app.pr_filter = crate::ci::PrFilter {
-            hide_drafts: true,
+            drafts: crate::narrow::Narrow::Hide,
             search: Some("is:closed".to_owned()),
             ..crate::ci::PrFilter::default()
         };

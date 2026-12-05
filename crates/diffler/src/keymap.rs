@@ -101,6 +101,7 @@ actions! {
     RunFilterAll => "run_filter_all", "show every CI run";
     RunFilterFailed => "run_filter_failed", "show only failed runs, or all";
     RunFilterBranch => "run_filter_branch", "show only this branch's runs, or all";
+    FilterReverse => "filter_reverse", "reverse the next filter key: hide what it shows only, or show only what it hides";
     CreatePr => "create_pr", "open a pull request for this branch";
     CommentsOverview => "comments_overview", "show or hide the comment list";
     OpenStats => "open_stats", "see lines of code per language";

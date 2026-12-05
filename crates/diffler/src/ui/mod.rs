@@ -1103,6 +1103,16 @@ fn comment_notices(app: &App) -> Vec<Span<'static>> {
             on_panel(theme.warn_fg),
         ));
     }
+    let lists_comments = matches!(app.screen(), Screen::Diff | Screen::Pr);
+    if lists_comments && app.bots() == crate::narrow::Narrow::Only {
+        spans.push(Span::styled(
+            format!(
+                " · only bot comments, {} to show all",
+                app.key_text(Action::ToggleBots)
+            ),
+            on_panel(theme.dim),
+        ));
+    }
     let hidden = app.hidden_bot_count();
     if hidden > 0 {
         let noun = if hidden == 1 { "comment" } else { "comments" };

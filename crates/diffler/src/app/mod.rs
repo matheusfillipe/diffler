@@ -73,6 +73,7 @@ use crate::config::{Config, KeyPress, LoadedConfig};
 use crate::editor::EditorRequest;
 use crate::event::AppEvent;
 use crate::keymap::{self, Action, Context, Keymap, Resolved};
+use crate::narrow::Narrow;
 use crate::search::Search;
 use crate::theme::Theme;
 use crate::transient::{Transient, TransientKind, TransientResolve};
@@ -438,6 +439,8 @@ pub enum WhichKey<'a> {
 pub struct OpenTransient {
     pub kind: TransientKind,
     opened_at: u32,
+    /// We set this on `!` in a filter menu, so the next toggle points the other way.
+    reversed: bool,
 }
 
 /// Ticks (250ms each) the transient stays armed before the which-key panel is
@@ -804,6 +807,8 @@ pub struct App {
     pub(crate) filtered_prs: Option<Vec<crate::ci::PullRequest>>,
     /// What the diff screen's file sidebar hides; it lasts the session.
     pub(crate) sidebar_filter: diff::FileFilter,
+    /// Starts from `review.hide_bots`; every project tab shares it.
+    bots: Narrow,
     pub(crate) log_filter: log::LogFilter,
     pub(crate) run_filter: ci::RunFilter,
     user_name: std::cell::OnceCell<String>,
@@ -1004,6 +1009,11 @@ impl App {
         let highlighter = Arc::new(language::highlighter(theme.syntax, &[], &config.syntax));
         let keymaps = Keymaps::build(&config.keys, &mut startup_warnings);
         let transients = build_transients(&config.keys, &mut startup_warnings);
+        let bots = if config.review.hide_bots {
+            Narrow::Hide
+        } else {
+            Narrow::Off
+        };
 
         let mut message = startup_warnings
             .into_iter()
@@ -1123,6 +1133,7 @@ impl App {
             prs_cursor: 0,
             pr_filter,
             sidebar_filter: diff::FileFilter::default(),
+            bots,
             log_filter: log::LogFilter::default(),
             run_filter: ci::RunFilter::default(),
             user_name: std::cell::OnceCell::new(),
@@ -1649,7 +1660,22 @@ impl App {
         self.transient = Some(OpenTransient {
             kind,
             opened_at: self.tick_count,
+            reversed: false,
         });
+    }
+
+    fn open_reversed_filter_menu(&mut self) {
+        let menu = self
+            .reachable_menus()
+            .into_iter()
+            .map(|(_, kind)| kind)
+            .find(|kind| kind.is_filter());
+        if let Some(kind) = menu {
+            self.open_transient(kind);
+            if let Some(open) = self.transient.as_mut() {
+                open.reversed = true;
+            }
+        }
     }
 
     fn handle_transient_key(&mut self, key: &KeyEvent) -> Flow {
@@ -1664,6 +1690,17 @@ impl App {
         let resolved = self.transients.get(open.kind).resolve(&press);
         self.transient = None;
         match resolved {
+            TransientResolve::Action(Action::FilterReverse) => {
+                self.transient = Some(OpenTransient {
+                    reversed: !open.reversed,
+                    ..open
+                });
+                Flow::Continue
+            }
+            TransientResolve::Action(action) if open.reversed => {
+                self.apply_filter_action(open.kind, action, true);
+                Flow::Continue
+            }
             TransientResolve::Action(action) => self.dispatch(action),
             TransientResolve::Unbound => {
                 self.info("no such command");
@@ -1672,14 +1709,30 @@ impl App {
         }
     }
 
-    fn transient_marks(&self, kind: TransientKind) -> crate::transient::TransientMarks {
-        match kind {
-            TransientKind::PrFilter => self.pr_filter_marks(),
-            TransientKind::FileFilter => self.toggle_marks(self.sidebar_filter),
-            TransientKind::CommentFilter => self.toggle_marks(self.comment_filter()),
-            TransientKind::LogFilter => self.toggle_marks(self.log_filter),
-            TransientKind::RunFilter => self.toggle_marks(self.run_filter),
+    fn transient_marks(&self, open: OpenTransient) -> crate::transient::TransientMarks {
+        let reversed = open.reversed;
+        let mut marks = match open.kind {
+            TransientKind::PrFilter => self.pr_filter_marks(reversed),
+            TransientKind::FileFilter => self.toggle_marks(self.sidebar_filter, reversed),
+            TransientKind::CommentFilter => self.toggle_marks(self.comment_filter(), reversed),
+            TransientKind::LogFilter => self.toggle_marks(self.log_filter, reversed),
+            TransientKind::RunFilter => self.toggle_marks(self.run_filter, reversed),
             _ => crate::transient::TransientMarks::default(),
+        };
+        if reversed {
+            marks.on.push(Action::FilterReverse);
+        }
+        marks
+    }
+
+    fn apply_filter_action(&mut self, kind: TransientKind, action: Action, reversed: bool) {
+        match kind {
+            TransientKind::PrFilter => self.apply_pr_filter_action(action, reversed),
+            TransientKind::FileFilter => self.apply_file_filter_action(action, reversed),
+            TransientKind::CommentFilter => self.apply_comment_filter_action(action, reversed),
+            TransientKind::LogFilter => self.apply_log_filter_action(action, reversed),
+            TransientKind::RunFilter => self.apply_run_filter_action(action, reversed),
+            _ => {}
         }
     }
 
@@ -1725,10 +1778,7 @@ impl App {
         if let Some(open) = self.transient {
             let revealed = self.tick_count.wrapping_sub(open.opened_at) >= WHICH_KEY_REVEAL_TICKS;
             return revealed.then(|| {
-                WhichKey::Transient(
-                    self.transients.get(open.kind),
-                    self.transient_marks(open.kind),
-                )
+                WhichKey::Transient(self.transients.get(open.kind), self.transient_marks(open))
             });
         }
         if self.pending.is_empty() || u32::from(self.pending_ticks) < WHICH_KEY_REVEAL_TICKS {
@@ -1858,25 +1908,16 @@ impl App {
             Action::SearchPrev => self.search_step_or_follow(false),
             Action::OpenRuns => self.open_runs(),
             Action::OpenPrs => self.open_prs(),
-            action if TransientKind::PrFilter.owns(action) => {
-                self.apply_pr_filter_action(action);
-            }
-            action if TransientKind::FileFilter.owns(action) => {
-                self.apply_file_filter_action(action);
-            }
-            action if TransientKind::CommentFilter.owns(action) && action != Action::ToggleBots => {
-                self.apply_comment_filter_action(action);
-            }
-            action if TransientKind::LogFilter.owns(action) => {
-                self.apply_log_filter_action(action);
-            }
-            action if TransientKind::RunFilter.owns(action) => {
-                self.apply_run_filter_action(action);
+            Action::FilterReverse => self.open_reversed_filter_menu(),
+            Action::ToggleBots => self.toggle_bots(),
+            action if TransientKind::filter_menu_of(action).is_some() => {
+                if let Some(kind) = TransientKind::filter_menu_of(action) {
+                    self.apply_filter_action(kind, action, false);
+                }
             }
             Action::CreatePr => self.create_pr_start(),
             Action::CommentsOverview => self.toggle_comments_sidebar(),
             Action::SwitchTheme => self.open_choice_picker(ChoiceKind::Theme),
-            Action::ToggleBots => self.toggle_bots(),
             Action::SwitchDiffAlgorithm => self.open_choice_picker(ChoiceKind::DiffAlgorithm),
             Action::OpenFilePicker => self.open_file_picker(),
             Action::Blame => self.blame_focused(),
@@ -2009,29 +2050,29 @@ impl App {
     pub(crate) fn bot_filter(&self) -> bots::BotFilter {
         bots::BotFilter {
             review: self.config.review.clone(),
+            bots: self.bots,
         }
     }
 
     /// The status line shows the count while anything is hidden, so we show a
     /// message only when it shows none.
     pub(crate) fn toggle_bots(&mut self) {
-        self.set_hide_bots(!self.hides_bots());
+        self.set_bots(self.bots.pressed(Narrow::Hide));
         let key = self.key_text(Action::ToggleBots);
-        if !self.hides_bots() {
+        if self.bots == Narrow::Off {
             self.info(format!("{key} to hide bot comments"));
         } else if self.hidden_bot_count() == 0 {
             self.info(format!("no bot comments here; {key} to show them again"));
         }
     }
 
-    /// We keep the live toggle in the config, so a new view starts from it.
-    pub fn hides_bots(&self) -> bool {
-        self.config.review.hide_bots
+    pub fn bots(&self) -> Narrow {
+        self.bots
     }
 
-    pub(crate) fn set_hide_bots(&mut self, hide: bool) {
+    pub(crate) fn set_bots(&mut self, bots: Narrow) {
         let selected = self.selected_comment_id();
-        self.config.review.hide_bots = hide;
+        self.bots = bots;
         let filter = self.bot_filter();
         for page in &mut self.pr_pages {
             page.set_bots(filter.clone());

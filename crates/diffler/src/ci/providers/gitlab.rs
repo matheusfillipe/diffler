@@ -18,6 +18,7 @@ use crate::ci::model::{
 use crate::ci::provider::{
     ForgeProvider, NewPrComment, NewPrNote, NewPrReview, ProviderKind, ReviewVerdict,
 };
+use crate::narrow::Narrow;
 
 const PAGE_SIZE: usize = 100;
 
@@ -647,8 +648,10 @@ fn merge_request_params(filter: &PrFilter) -> String {
     if filter.preset == PrPreset::Mine {
         params.push_str("&scope=created_by_me");
     }
-    if filter.hide_drafts {
-        params.push_str("&draft=no");
+    match filter.drafts {
+        Narrow::Off => {}
+        Narrow::Hide => params.push_str("&draft=no"),
+        Narrow::Only => params.push_str("&draft=yes"),
     }
     if let Some(label) = &filter.label {
         params.push_str("&labels=");
@@ -1848,7 +1851,7 @@ mod tests {
         );
         let filter = PrFilter {
             preset: PrPreset::Review,
-            hide_drafts: true,
+            drafts: Narrow::Hide,
             label: Some("needs review".to_owned()),
             author: Some("peer".to_owned()),
             ..PrFilter::default()
@@ -1861,6 +1864,15 @@ mod tests {
             ),
             "{listing}"
         );
+    }
+
+    #[test]
+    fn only_drafts_asks_for_drafts() {
+        let filter = PrFilter {
+            drafts: Narrow::Only,
+            ..PrFilter::default()
+        };
+        assert_eq!(merge_request_params(&filter), "&draft=yes");
     }
 
     #[test]

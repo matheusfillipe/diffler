@@ -279,9 +279,13 @@ fn transient_columns(transient: &Transient, marks: &TransientMarks) -> Vec<Which
                 .entries
                 .iter()
                 .map(|entry| {
+                    let label = entry
+                        .reversed_label
+                        .filter(|_| marks.reversed.contains(&entry.action))
+                        .unwrap_or(entry.label);
                     (
                         crate::keymap::render_chord(std::slice::from_ref(&entry.key)),
-                        entry.label.to_owned(),
+                        label.to_owned(),
                     )
                 })
                 .collect();
@@ -922,6 +926,7 @@ pub(super) mod tests {
         let marks = TransientMarks {
             on: vec![Action::PrFilterReview, Action::PrFilterNoDrafts],
             unavailable: vec![Action::PrFilterPassing, Action::PrFilterSearch],
+            reversed: Vec::new(),
         };
         let terminal = render(|frame, theme| {
             WhichKeyPanel::new(&WhichKey::Transient(&transient, marks.clone()))

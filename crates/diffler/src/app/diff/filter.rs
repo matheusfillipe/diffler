@@ -9,36 +9,43 @@ use super::sidebar::sidebar_rows;
 use crate::app::App;
 use crate::app::toggle_filter::{Toggle, ToggleFilter};
 use crate::keymap::Action;
+use crate::narrow::Narrow;
 use crate::transient::TransientKind;
 
-/// What the reader hides from the file sidebar. It narrows the file layouts
+/// What the reader narrows the file sidebar to. It narrows the file layouts
 /// only, since the walkthrough lists the agent's stops.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct FileFilter {
-    pub(crate) hide_untracked: bool,
-    pub(crate) hide_viewed: bool,
-    pub(crate) only_commented: bool,
+    untracked: Narrow,
+    viewed: Narrow,
+    commented: Narrow,
 }
 
 impl ToggleFilter for FileFilter {
     const MENU: TransientKind = TransientKind::FileFilter;
     const ALL: Action = Action::FileFilterAll;
     const TOGGLES: &'static [Toggle<Self>] = &[
-        (
-            Action::FileFilterUntracked,
-            |filter| &mut filter.hide_untracked,
-            "no untracked",
-        ),
-        (
-            Action::FileFilterViewed,
-            |filter| &mut filter.hide_viewed,
-            "no viewed",
-        ),
-        (
-            Action::FileFilterCommented,
-            |filter| &mut filter.only_commented,
-            "commented only",
-        ),
+        Toggle {
+            action: Action::FileFilterUntracked,
+            field: |filter| &mut filter.untracked,
+            press: Narrow::Hide,
+            hiding: "no untracked",
+            only: "untracked only",
+        },
+        Toggle {
+            action: Action::FileFilterViewed,
+            field: |filter| &mut filter.viewed,
+            press: Narrow::Hide,
+            hiding: "no viewed",
+            only: "viewed only",
+        },
+        Toggle {
+            action: Action::FileFilterCommented,
+            field: |filter| &mut filter.commented,
+            press: Narrow::Only,
+            hiding: "uncommented only",
+            only: "commented only",
+        },
     ];
 }
 
@@ -77,10 +84,13 @@ impl DiffView {
 
     pub(crate) fn shows(&self, session: &Session, file: &FileDiff) -> bool {
         let filter = self.filter;
-        let hidden = (filter.hide_untracked && file.status == FileStatus::Untracked)
-            || (filter.hide_viewed && session.is_viewed(&file.path, &file.content_hash()))
-            || (filter.only_commented && open_comment_count(session, &self.bots, &file.path) == 0);
-        !hidden
+        filter.untracked.keeps(file.status == FileStatus::Untracked)
+            && filter
+                .viewed
+                .keeps(session.is_viewed(&file.path, &file.content_hash()))
+            && filter
+                .commented
+                .keeps(open_comment_count(session, &self.bots, &file.path) > 0)
     }
 }
 
@@ -100,8 +110,8 @@ fn nearest_shown(before: &[usize], after: &[usize], selected: usize) -> Option<u
 }
 
 impl App {
-    pub(crate) fn apply_file_filter_action(&mut self, action: Action) {
-        if let Some(filter) = self.toggled(self.sidebar_filter, action) {
+    pub(crate) fn apply_file_filter_action(&mut self, action: Action, reversed: bool) {
+        if let Some(filter) = self.toggled(self.sidebar_filter, action, reversed) {
             self.set_file_filter(filter);
         }
     }

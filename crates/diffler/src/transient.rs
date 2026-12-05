@@ -10,6 +10,8 @@ pub struct TransientEntry {
     pub key: KeyPress,
     pub action: Action,
     pub label: &'static str,
+    /// What a filter toggle's key does pointed the other way.
+    pub reversed_label: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,12 +26,13 @@ pub struct Transient {
     pub groups: Vec<TransientGroup>,
 }
 
-/// Entries the which-key panel draws apart: the settings now in effect, and
-/// the ones this repo cannot use.
+/// Entries the which-key panel draws apart: the settings now in effect, the
+/// ones this repo cannot use, and the ones it labels with their reversed label.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TransientMarks {
     pub on: Vec<Action>,
     pub unavailable: Vec<Action>,
+    pub reversed: Vec<Action>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,6 +187,29 @@ const CHANGE_GROUPS: &[DefaultGroup] = &[
     ),
 ];
 
+/// Every filter menu's `!` row, which marks it as a filter menu.
+const REVERSE: DefaultEntry = (
+    "reverse",
+    "!",
+    Action::FilterReverse,
+    "Reverse the next key",
+);
+
+/// The label of each filter toggle pointed the other way, after `!` or while
+/// it is on that way.
+const REVERSED_LABELS: &[(Action, &str)] = &[
+    (Action::PrFilterNoDrafts, "Show only drafts"),
+    (Action::FileFilterUntracked, "Show only untracked"),
+    (Action::FileFilterViewed, "Show only viewed"),
+    (Action::FileFilterCommented, "Hide commented"),
+    (Action::ToggleBots, "Show only bots"),
+    (Action::CommentFilterResolved, "Show only resolved"),
+    (Action::LogFilterMine, "Hide mine"),
+    (Action::LogFilterMerges, "Show only merges"),
+    (Action::RunFilterFailed, "Hide failed"),
+    (Action::RunFilterBranch, "Hide this branch"),
+];
+
 /// The presets swap one for another; the toggles narrow whichever is on.
 const PR_FILTER_GROUPS: &[DefaultGroup] = &[
     (
@@ -212,6 +238,7 @@ const PR_FILTER_GROUPS: &[DefaultGroup] = &[
             ),
             ("label", "l", Action::PrFilterLabel, "Pick a label…"),
             ("author", "u", Action::PrFilterAuthor, "Pick an author…"),
+            REVERSE,
         ],
     ),
     (
@@ -238,6 +265,7 @@ const FILE_FILTER_GROUPS: &[DefaultGroup] = &[(
             Action::FileFilterCommented,
             "Show only commented",
         ),
+        REVERSE,
     ],
 )];
 
@@ -253,6 +281,7 @@ const COMMENT_FILTER_GROUPS: &[DefaultGroup] = &[(
             Action::CommentFilterResolved,
             "Hide resolved",
         ),
+        REVERSE,
     ],
 )];
 
@@ -262,6 +291,7 @@ const LOG_FILTER_GROUPS: &[DefaultGroup] = &[(
         ("all", "a", Action::LogFilterAll, "Show all"),
         ("mine", "m", Action::LogFilterMine, "Show only mine"),
         ("merges", "M", Action::LogFilterMerges, "Hide merges"),
+        REVERSE,
     ],
 )];
 
@@ -276,6 +306,7 @@ const RUN_FILTER_GROUPS: &[DefaultGroup] = &[(
             Action::RunFilterBranch,
             "Show only this branch",
         ),
+        REVERSE,
     ],
 )];
 
@@ -315,6 +346,17 @@ macro_rules! menus {
 impl TransientKind {
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+
+    pub fn is_filter(self) -> bool {
+        self.owns(Action::FilterReverse)
+    }
+
+    /// The filter menu whose row runs `action`.
+    pub fn filter_menu_of(action: Action) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.is_filter() && kind.owns(action))
     }
 
     /// Whether one of this menu's rows runs `action`.
@@ -378,6 +420,10 @@ impl Transient {
                     key,
                     action: *action,
                     label,
+                    reversed_label: REVERSED_LABELS
+                        .iter()
+                        .find(|(reversible, _)| reversible == action)
+                        .map(|(_, reversed)| *reversed),
                 });
             }
             groups.push(TransientGroup {

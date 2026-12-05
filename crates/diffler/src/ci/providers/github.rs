@@ -3269,7 +3269,7 @@ jobs:
         );
         let filter = PrFilter {
             preset: crate::ci::PrPreset::Review,
-            hide_drafts: true,
+            drafts: crate::narrow::Narrow::Hide,
             ..PrFilter::default()
         };
         let listed = provider.list_prs(&filter).await.expect("search");

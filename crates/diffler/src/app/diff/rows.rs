@@ -574,7 +574,11 @@ fn collect_comments(
     let mut unanchored: Vec<(usize, Placement)> = Vec::new();
     for (comment_idx, comment) in session.comments.iter().enumerate() {
         let anchor = &comment.anchor;
-        if anchor.file != file.path || bots.hides_thread(comment) {
+        let is_stop = session
+            .walkthrough
+            .as_ref()
+            .is_some_and(|walkthrough| walkthrough.stops.contains(&comment.id));
+        if anchor.file != file.path || (bots.hides_thread(comment) && !is_stop) {
             continue;
         }
         let outdated = anchor.is_outdated(model);

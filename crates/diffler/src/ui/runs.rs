@@ -192,7 +192,7 @@ mod tests {
             run("CI", "main", "abc1234def", JobStatus::Ok),
             run("Release", "feature/x", "9988776655", JobStatus::Failed),
         ];
-        app.apply_run_filter_action(Action::RunFilterFailed);
+        app.apply_run_filter_action(Action::RunFilterFailed, false);
         let backend = TestBackend::new(80, 6);
         let mut terminal = Terminal::new(backend).expect("terminal");
         terminal.draw(|f| draw(f, &mut app)).expect("draw");

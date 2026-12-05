@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ci::provider::{ProviderKind, capabilities_for};
+use crate::narrow::Narrow;
 
 /// One preset at a time; the toggles of a [`PrFilter`] narrow it further.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -49,7 +50,7 @@ impl PrPreset {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PrFilter {
     pub preset: PrPreset,
-    pub hide_drafts: bool,
+    pub drafts: Narrow,
     pub passing_checks: bool,
     pub label: Option<String>,
     pub author: Option<String>,
@@ -63,7 +64,7 @@ pub enum PrFilterOption {
     Review,
     Mine,
     Involves,
-    HideDrafts,
+    Drafts,
     PassingChecks,
     Label,
     Author,
@@ -75,7 +76,7 @@ impl PrFilterOption {
         Self::Review,
         Self::Mine,
         Self::Involves,
-        Self::HideDrafts,
+        Self::Drafts,
         Self::PassingChecks,
         Self::Label,
         Self::Author,
@@ -87,7 +88,7 @@ impl PrFilterOption {
     pub fn is_toggle(self) -> bool {
         matches!(
             self,
-            Self::HideDrafts | Self::PassingChecks | Self::Label | Self::Author
+            Self::Drafts | Self::PassingChecks | Self::Label | Self::Author
         )
     }
 
@@ -96,7 +97,7 @@ impl PrFilterOption {
             Self::Review => "filtering by review request",
             Self::Mine => "filtering by authorship",
             Self::Involves => "filtering by involvement",
-            Self::HideDrafts => "filtering out drafts",
+            Self::Drafts => "filtering by draft status",
             Self::PassingChecks => "filtering by check status",
             Self::Label => "filtering by label",
             Self::Author => "filtering by author",
@@ -120,7 +121,7 @@ impl PrFilter {
             PrFilterOption::Review => self.preset == PrPreset::Review,
             PrFilterOption::Mine => self.preset == PrPreset::Mine,
             PrFilterOption::Involves => self.preset == PrPreset::Involves,
-            PrFilterOption::HideDrafts => self.hide_drafts,
+            PrFilterOption::Drafts => self.drafts != Narrow::Off,
             PrFilterOption::PassingChecks => self.passing_checks,
             PrFilterOption::Label => self.label.is_some(),
             PrFilterOption::Author => self.author.is_some(),
@@ -158,8 +159,10 @@ impl PrFilter {
             PrPreset::Mine => parts.push("mine".to_owned()),
             PrPreset::Involves => parts.push("involves me".to_owned()),
         }
-        if self.hide_drafts {
-            parts.push("no drafts".to_owned());
+        match self.drafts {
+            Narrow::Off => {}
+            Narrow::Hide => parts.push("no drafts".to_owned()),
+            Narrow::Only => parts.push("drafts only".to_owned()),
         }
         if self.passing_checks {
             parts.push("checks passing".to_owned());
@@ -186,8 +189,10 @@ impl PrFilter {
             PrPreset::Mine => query.push_str(" author:@me"),
             PrPreset::Involves => query.push_str(" involves:@me"),
         }
-        if self.hide_drafts {
-            query.push_str(" draft:false");
+        match self.drafts {
+            Narrow::Off => {}
+            Narrow::Hide => query.push_str(" draft:false"),
+            Narrow::Only => query.push_str(" draft:true"),
         }
         if self.passing_checks {
             query.push_str(" status:success");
@@ -231,7 +236,7 @@ mod tests {
     fn the_search_combines_the_preset_with_every_toggle() {
         let filter = PrFilter {
             preset: PrPreset::Review,
-            hide_drafts: true,
+            drafts: Narrow::Hide,
             passing_checks: true,
             label: Some("good first issue".to_owned()),
             author: Some("reviewer".to_owned()),
@@ -255,6 +260,20 @@ mod tests {
     }
 
     #[test]
+    fn only_drafts_searches_for_drafts() {
+        let filter = PrFilter {
+            drafts: Narrow::Only,
+            ..PrFilter::default()
+        };
+        assert!(
+            filter
+                .github_search("acme/widgets")
+                .ends_with(" draft:true")
+        );
+        assert_eq!(filter.describe(), ["drafts only"]);
+    }
+
+    #[test]
     fn each_preset_names_its_qualifier() {
         for (preset, qualifier) in [
             (PrPreset::Mine, "author:@me"),
@@ -269,7 +288,7 @@ mod tests {
     fn a_raw_search_replaces_the_structured_filter() {
         let filter = PrFilter {
             preset: PrPreset::Mine,
-            hide_drafts: true,
+            drafts: Narrow::Hide,
             search: Some("is:closed label:bug".to_owned()),
             ..PrFilter::default()
         };

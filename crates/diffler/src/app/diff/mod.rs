@@ -167,7 +167,7 @@ pub struct DiffView {
     pub(crate) comments_open: bool,
     pub(crate) comments_cursor: usize,
     pub(crate) bots: crate::app::bots::BotFilter,
-    pub(crate) hide_resolved_comments: bool,
+    pub(crate) resolved_comments: crate::narrow::Narrow,
     /// What the file sidebar hides, copied from the app's live filter.
     pub(crate) filter: FileFilter,
     pub(crate) comments_scroll: usize,
@@ -290,7 +290,7 @@ impl DiffView {
             comments_open: false,
             comments_cursor: 0,
             bots: crate::app::bots::BotFilter::default(),
-            hide_resolved_comments: false,
+            resolved_comments: crate::narrow::Narrow::Off,
             filter: FileFilter::default(),
             comments_scroll: 0,
             comments_rect: ratatui::layout::Rect::default(),

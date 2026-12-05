@@ -122,7 +122,9 @@ branch). The diff screen and the log keymap each hold one `f` prefix for two
 lists, so `App::menu_in_view` opens the menu of the focused pane or the screen
 on top, and the palette and help list that menu. A toggle filter implements
 `ToggleFilter`, which gives it the show-all entry, the which-key marks and the
-header text. The log drops its graph while filtered, since its lanes would
+header text. Each toggle is a `Narrow`: off, hiding what it matches, or keeping
+only that. A key sets its toggle's usual direction, `!` before it sets the
+other one, and a key on a toggle that is on turns it off. The log drops its graph while filtered, since its lanes would
 join commits the filter hides, and a file's history ignores the filter.
 We ask the terminal for clicks, drags and SGR coordinates only
 (`set_mouse_capture`), the modes every multiplexer forwards. A click

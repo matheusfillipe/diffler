@@ -1,13 +1,22 @@
-//! What every `f` menu of on/off toggles shares: a "show all" entry, the
-//! marks the which-key panel draws, and the words a header line shows.
+//! What every `f` menu of toggles shares: a "show all" entry, `!` to reverse
+//! the next toggle, the marks the which-key panel draws, and the words a
+//! header line shows.
 
 use super::App;
 use crate::keymap::Action;
+use crate::narrow::Narrow;
 use crate::transient::{TransientKind, TransientMarks};
 
-/// The menu action that flips a toggle, its field, and how a header line
-/// names it while it is on.
-pub(crate) type Toggle<F> = (Action, fn(&mut F) -> &mut bool, &'static str);
+pub(crate) struct Toggle<F> {
+    pub(crate) action: Action,
+    pub(crate) field: fn(&mut F) -> &mut Narrow,
+    /// What a plain press sets; a press after `!` sets the reverse.
+    pub(crate) press: Narrow,
+    /// How a header line names the toggle while it hides what it matches.
+    pub(crate) hiding: &'static str,
+    /// How a header line names the toggle while it keeps only what it matches.
+    pub(crate) only: &'static str,
+}
 
 pub(crate) trait ToggleFilter: Copy + Default + PartialEq + 'static {
     const MENU: TransientKind;
@@ -25,52 +34,82 @@ pub(crate) trait ToggleFilter: Copy + Default + PartialEq + 'static {
         self == Self::default()
     }
 
-    fn active(mut self) -> impl Iterator<Item = (Action, &'static str)> {
-        Self::TOGGLES
-            .iter()
-            .filter_map(move |(action, field, part)| {
-                (*field(&mut self)).then_some((*action, *part))
-            })
+    fn state(mut self, toggle: &Toggle<Self>) -> Narrow {
+        *(toggle.field)(&mut self)
     }
 
     fn describe(self) -> Vec<&'static str> {
-        self.active().map(|(_, part)| part).collect()
+        Self::TOGGLES
+            .iter()
+            .filter_map(|toggle| match self.state(toggle) {
+                Narrow::Off => None,
+                Narrow::Hide => Some(toggle.hiding),
+                Narrow::Only => Some(toggle.only),
+            })
+            .collect()
     }
 
-    /// The filter after `action`; `None` when no entry of this menu runs it.
-    fn applied(mut self, action: Action) -> Option<Self> {
+    /// The filter after `action`, reversed when `!` came first; `None` when
+    /// no entry of this menu runs it.
+    fn applied(mut self, action: Action, reversed: bool) -> Option<Self> {
         if action == Self::ALL {
             return Some(Self::default());
         }
-        let (_, field, _) = Self::TOGGLES.iter().find(|(entry, ..)| *entry == action)?;
-        let flag = field(&mut self);
-        *flag = !*flag;
+        let toggle = Self::TOGGLES
+            .iter()
+            .find(|toggle| toggle.action == action)?;
+        let state = (toggle.field)(&mut self);
+        *state = state.pressed(toggle.press.reversed_if(reversed));
         Some(self)
     }
 }
 
+/// Whether the menu labels a toggle with its reversed label: an off toggle
+/// follows `!`, and a toggle that is on names the way it points.
+pub(crate) fn points_reversed(state: Narrow, press: Narrow, reversed: bool) -> bool {
+    if state == Narrow::Off {
+        reversed
+    } else {
+        state != press
+    }
+}
+
 impl App {
-    pub(crate) fn toggle_marks<F: ToggleFilter>(&self, filter: F) -> TransientMarks {
-        let on = filter
-            .is_all()
-            .then_some(F::ALL)
-            .into_iter()
-            .chain(filter.active().map(|(action, _)| action))
-            .collect();
-        let unavailable = F::TOGGLES
-            .iter()
-            .map(|(action, ..)| *action)
-            .filter(|action| filter.declines(self, *action).is_some())
-            .collect();
-        TransientMarks { on, unavailable }
+    pub(crate) fn toggle_marks<F: ToggleFilter>(
+        &self,
+        filter: F,
+        reversed: bool,
+    ) -> TransientMarks {
+        let mut marks = TransientMarks {
+            on: filter.is_all().then_some(F::ALL).into_iter().collect(),
+            ..TransientMarks::default()
+        };
+        for toggle in F::TOGGLES {
+            let state = filter.state(toggle);
+            if state != Narrow::Off {
+                marks.on.push(toggle.action);
+            }
+            if points_reversed(state, toggle.press, reversed) {
+                marks.reversed.push(toggle.action);
+            }
+            if filter.declines(self, toggle.action).is_some() {
+                marks.unavailable.push(toggle.action);
+            }
+        }
+        marks
     }
 
     /// `filter` after `action`, or `None` once we told the reader why it cannot apply.
-    pub(crate) fn toggled<F: ToggleFilter>(&mut self, filter: F, action: Action) -> Option<F> {
+    pub(crate) fn toggled<F: ToggleFilter>(
+        &mut self,
+        filter: F,
+        action: Action,
+        reversed: bool,
+    ) -> Option<F> {
         if let Some(reason) = filter.declines(self, action) {
             self.info(reason);
             return None;
         }
-        filter.applied(action)
+        filter.applied(action, reversed)
     }
 }

@@ -657,6 +657,19 @@ flowchart LR
     }
 
     #[test]
+    fn bang_relabels_the_comment_menu_and_only_bots_names_itself_in_the_status_line() {
+        let fixture = standard_fixture();
+        let mut app = app_with_bots(&fixture);
+        for c in "Cf!".chars() {
+            app.handle(key(c));
+        }
+        app.handle(crate::event::AppEvent::Tick);
+        insta::assert_snapshot!("reversed_comment_menu", render(&mut app).backend());
+        app.handle(key('b'));
+        insta::assert_snapshot!("only_bots_status_line", render(&mut app).backend());
+    }
+
+    #[test]
     fn a_stop_card_renders_its_body_table_and_figure_under_the_span() {
         let fixture = standard_fixture();
         let mut app = walkthrough_app(

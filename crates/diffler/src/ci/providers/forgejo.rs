@@ -530,7 +530,7 @@ impl PullItem {
             PrPreset::All | PrPreset::Involves => true,
         };
         preset
-            && !(filter.hide_drafts && self.is_draft())
+            && filter.drafts.keeps(self.is_draft())
             && filter
                 .label
                 .as_ref()
@@ -1367,13 +1367,23 @@ mod create_pr_tests {
         ]));
         let filter = PrFilter {
             preset: PrPreset::Review,
-            hide_drafts: true,
+            drafts: crate::narrow::Narrow::Hide,
             label: Some("backend".to_owned()),
             ..PrFilter::default()
         };
         let listed = provider(&runner).list_prs(&filter).await.expect("listing");
         let numbers: Vec<u64> = listed.iter().map(|listed| listed.pr.number).collect();
         assert_eq!(numbers, [1]);
+        let only_drafts = PrFilter {
+            drafts: crate::narrow::Narrow::Only,
+            ..filter
+        };
+        let listed = provider(&runner)
+            .list_prs(&only_drafts)
+            .await
+            .expect("listing");
+        let numbers: Vec<u64> = listed.iter().map(|listed| listed.pr.number).collect();
+        assert_eq!(numbers, [2]);
     }
 
     #[tokio::test]

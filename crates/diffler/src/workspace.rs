@@ -15,6 +15,7 @@ use crate::editor::{EditorPurpose, EditorRequest};
 use crate::event::AppEvent;
 use crate::keymap::{self, Resolved};
 use crate::mcp::{self, ChannelPush, FocusTarget, McpRequest, McpRequestKind, McpResponse};
+use crate::narrow::Narrow;
 
 #[derive(Debug)]
 pub enum WsEvent {
@@ -84,7 +85,7 @@ pub struct Workspace {
     /// Whether the terminal has focus; only the tab in front shares it.
     focused: bool,
     /// One bot toggle for every tab, so a tab opened later follows it too.
-    hide_bots: bool,
+    bots: Narrow,
 }
 
 impl Workspace {
@@ -101,7 +102,7 @@ impl Workspace {
             live_channels: 0,
             mcp_port: None,
             focused: true,
-            hide_bots: app.hides_bots(),
+            bots: app.bots(),
         };
         workspace.push_tab(app);
         workspace
@@ -248,7 +249,7 @@ impl Workspace {
     }
 
     pub fn handle(&mut self, event: WsEvent) -> Flow {
-        let (front, front_hides) = (self.active, self.active().hides_bots());
+        let (front, front_bots) = (self.active, self.active().bots());
         let flow = match event {
             WsEvent::Input(AppEvent::Quit) => return Flow::Quit,
             WsEvent::Input(AppEvent::Key(key)) => self.handle_key(key),
@@ -273,11 +274,11 @@ impl Workspace {
             WsEvent::Mcp(AppEvent::Mcp(request)) => self.handle_mcp(request),
             WsEvent::Input(event) | WsEvent::Mcp(event) => self.active_mut().handle(event),
         };
-        if self.active == front && self.active().hides_bots() != front_hides {
-            self.hide_bots = !front_hides;
+        if self.active == front && self.active().bots() != front_bots {
+            self.bots = self.active().bots();
         }
         let tab_flow = self.apply_tab_op();
-        self.share_hide_bots();
+        self.share_bots();
         self.share_channel_live();
         self.publish_feedback();
         self.publish_channel();
@@ -288,10 +289,10 @@ impl Workspace {
         }
     }
 
-    fn share_hide_bots(&mut self) {
+    fn share_bots(&mut self) {
         for tab in &mut self.tabs {
-            if tab.app.hides_bots() != self.hide_bots {
-                tab.app.set_hide_bots(self.hide_bots);
+            if tab.app.bots() != self.bots {
+                tab.app.set_bots(self.bots);
             }
         }
     }
@@ -788,12 +789,20 @@ mod tests {
             KeyCode::Char('H'),
             KeyModifiers::SHIFT,
         ))));
-        assert!(workspace.tabs.iter().all(|tab| tab.app.hides_bots()));
+        assert!(
+            workspace
+                .tabs
+                .iter()
+                .all(|tab| tab.app.bots() == Narrow::Hide)
+        );
 
         workspace.open(&third.root).expect("third project");
         workspace.handle(alt('l'));
         assert!(
-            workspace.tabs.iter().all(|tab| tab.app.hides_bots()),
+            workspace
+                .tabs
+                .iter()
+                .all(|tab| tab.app.bots() == Narrow::Hide),
             "a new tab takes the shared toggle, not its config's start value"
         );
     }
