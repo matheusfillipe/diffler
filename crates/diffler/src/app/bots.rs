@@ -1,5 +1,5 @@
-//! Hiding bot comments, so a review can focus on what people wrote, or
-//! showing only theirs.
+//! Hide bot comments so a review can focus on what people wrote, or show only
+//! the bots' comments.
 
 use std::borrow::Cow;
 
@@ -26,9 +26,7 @@ impl BotFilter {
         self.bots.keeps(self.is_bot(author))
     }
 
-    /// A thread stays while anyone the filter keeps wrote in it: a bot thread
-    /// a person answered while we hide bots, and a person's thread a bot
-    /// answered while we show only bots.
+    /// A thread stays while anyone the filter keeps wrote in it.
     pub fn hides_thread(&self, comment: &Comment) -> bool {
         !self.keeps(&comment.author)
             && !comment

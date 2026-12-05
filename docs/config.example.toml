@@ -219,7 +219,7 @@
 # untracked = "u"         # press again to show untracked files
 # viewed = "v"            # press again to show viewed files
 # commented = "c"         # only files with open comments
-# reverse = "!"           # the next key flips: show only what it hides, or hide what it shows only
+# reverse = "!"           # the next key does the opposite, so u shows only untracked files
 
 [keys.comment_filter]
 # all = "a"               # every comment, bots and resolved ones too

@@ -107,25 +107,24 @@ puts it all back. The members come from the grouping, never from the rows, so
 a folded Generated marks the files it hides. `u` hunts the next unviewed anywhere, reading
 `DiffView::display_order`, the same order with nothing folded. Both read the
 sidebar's order, since the diff's file order is a different order on screen.
-`f` opens the file filter (`FileFilter`): hide untracked, hide viewed, or
-show only files with open comments. The tree, review and kinds layouts all
-build from `DiffView::shown_files`, so every walk above skips what it hides;
-the walkthrough lists stops and ignores it. It only changes what the sidebar
-lists: comments, viewed marks and MCP see every file. A line above the screen
-names what it hides, and when it hides the open file we move to the nearest
-file still shown.
+`f` opens the file filter (`FileFilter`): untracked, viewed, or files with
+open comments. The tree, review and kinds layouts all build from
+`DiffView::shown_files`, so every walk above and a folder's viewed mark skip
+what it hides. The walkthrough ignores it, and comments and MCP still see every
+file. We show what the filter hides in a line above the screen. When the filter
+hides the open file, we move to the nearest shown file.
 
-Every list with something to filter takes `f`: the file sidebar, the comment
-list (`CommentFilter`: bots and resolved), the PR page's conversation, the log
-(`LogFilter`: your commits, merges) and the CI runs (`RunFilter`: failed, this
-branch). The diff screen and the log keymap each hold one `f` prefix for two
-lists, so `App::menu_in_view` opens the menu of the focused pane or the screen
-on top, and the palette and help list that menu. A toggle filter implements
-`ToggleFilter`, which gives it the show-all entry, the which-key marks and the
-header text. Each toggle is a `Narrow`: off, hiding what it matches, or keeping
-only that. A key sets its toggle's usual direction, `!` before it sets the
-other one, and a key on a toggle that is on turns it off. The log drops its graph while filtered, since its lanes would
-join commits the filter hides, and a file's history ignores the filter.
+`f` opens a filter menu on every list: the file sidebar, the comment list and
+the PR page's conversation (`CommentFilter`: bots, and resolved outside the PR
+page), the log (`LogFilter`: your commits, merges) and the CI runs
+(`RunFilter`: failed, this branch). The diff screen and the log each serve two
+lists from one `f`, so `App::menu_in_view` opens the menu of the list in view.
+
+Each toggle is a `Narrow`: off, hide what it matches, or show only that. A key
+turns its toggle on in the usual direction. `!` before the key turns it on in
+the other direction. Pressing the key again turns it off. `ToggleFilter` gives
+every menu its show-all entry, its which-key marks and its header text. The log drops its graph while
+filtered, since its lanes would join commits the filter hides.
 We ask the terminal for clicks, drags and SGR coordinates only
 (`set_mouse_capture`), the modes every multiplexer forwards. A click
 selects a row; on the status screen and in the diff file sidebar it also

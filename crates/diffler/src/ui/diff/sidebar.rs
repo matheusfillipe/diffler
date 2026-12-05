@@ -61,10 +61,7 @@ pub(super) fn draw_sidebar(
     // we style only the visible slice since the tree can be far taller than the pane
     let height = inner.height.max(1) as usize;
     let rows = diff.tree_rows(model, session);
-    let filtered_empty = !diff.filter.is_all()
-        && !diff.lists_stops(session)
-        && !model.files.iter().any(|file| diff.shows(session, file));
-    if filtered_empty {
+    if rows.is_empty() && !diff.filter.is_all() {
         let text = crate::ui::filtered_empty_text("file", ctx.file_filter_key.as_deref());
         frame.render_widget(
             Paragraph::new(Line::styled(text, theme.dim_style()))
@@ -867,7 +864,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_filter_names_itself_above_the_screen_and_an_empty_sidebar_says_how_to_undo_it() {
+    fn a_file_filter_names_itself_above_the_screen_and_keeps_the_open_file_listed() {
         let (_fixture, mut app) = diff_app();
         for c in "fu".chars() {
             app.handle(key(c));
@@ -882,8 +879,8 @@ mod tests {
             "the header names both filters: {content}"
         );
         assert!(
-            content.contains(" every file is filtered, f to") && content.contains("change filter "),
-            "the empty sidebar names the key: {content}"
+            content.contains("▌+ ci.yml"),
+            "the sidebar keeps the open file the keys act on: {content}"
         );
     }
 

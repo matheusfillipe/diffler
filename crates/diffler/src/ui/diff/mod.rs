@@ -149,14 +149,13 @@ struct RenderCtx<'a> {
 /// The line above the screen that names what the file and comment filters hide.
 fn filter_line(app: &App) -> Option<Line<'static>> {
     let diff = app.diff.as_ref()?;
+    let menu = app.menu_in_view(TransientKind::FileFilter);
     let mut parts = Vec::new();
-    if !diff.lists_stops(app.review.session_for(&diff.source)) {
+    if menu == TransientKind::CommentFilter {
+        parts.extend(app.comment_filter().describe());
+    } else if !diff.lists_stops(app.review.session_for(&diff.source)) {
         parts.extend(diff.filter.describe());
     }
-    if diff.comments_open {
-        parts.extend(app.comment_filter().describe());
-    }
-    let menu = app.menu_in_view(TransientKind::FileFilter);
     (!parts.is_empty()).then(|| super::filter_header(app, &parts, menu))
 }
 

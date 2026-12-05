@@ -3,7 +3,10 @@
 
 use diffler_core::source::ReviewSource;
 
-use super::{DiffRow, DiffView, Pane, ScrollAlign, next_unviewed_index, sidebar_rows};
+use super::{
+    DiffRow, DiffView, Pane, ScrollAlign, next_unviewed_index, row_file_index, sidebar_rows,
+    tree_position_of_file,
+};
 use crate::app::rowsel::RowSelect;
 use crate::app::{App, MouseGesture, hit_index, page_step};
 use crate::config::FileLayout;
@@ -569,11 +572,10 @@ impl App {
                 // we find the file's row again, since leaving a file the filter
                 // hides drops that file's row and shifts the rows below it
                 let rows = sidebar_rows(diff, review);
-                let is_file = |row: &TreeRow| matches!(row.node, TreeNode::File { index: at, .. } if at == index);
-                diff.tree_cursor = if rows.get(target).is_some_and(is_file) {
+                diff.tree_cursor = if rows.get(target).and_then(row_file_index) == Some(index) {
                     target
                 } else {
-                    rows.iter().position(is_file).unwrap_or(target)
+                    tree_position_of_file(&rows, index).unwrap_or(target)
                 };
             }
             Some(TreeNode::Stop { index }) => {

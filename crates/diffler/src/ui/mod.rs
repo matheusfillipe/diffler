@@ -202,7 +202,7 @@ pub(super) fn screen_chrome_with(
 pub(super) fn filtered_empty_text(what: &str, key: Option<&str>) -> String {
     match key {
         Some(key) => format!(" every {what} is filtered, {key} to change filter"),
-        None => format!(" every {what} is filtered, run show all from the palette"),
+        None => format!(" every {what} is filtered, focus the list to change filter"),
     }
 }
 

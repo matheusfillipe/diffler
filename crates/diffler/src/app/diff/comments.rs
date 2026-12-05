@@ -48,8 +48,8 @@ impl ToggleFilter for CommentFilter {
 }
 
 impl DiffView {
-    /// Whether the comment list shows `comment`, which the pane draws and the
-    /// cursor indexes alike.
+    /// Whether the comment list shows `comment`. The pane and the cursor both
+    /// read this, so their rows match.
     pub(crate) fn lists_comment(&self, comment: &diffler_core::session::Comment) -> bool {
         self.resolved_comments
             .keeps(comment.status == CommentStatus::Resolved)
@@ -334,6 +334,7 @@ impl App {
         let selected = self.selected_comment_id();
         let on_pr_page = self.screen() == Screen::Pr;
         if let Some(diff) = self.diff.as_mut().filter(|_| !on_pr_page) {
+            self.resolved_comments = filter.resolved;
             diff.resolved_comments = filter.resolved;
         }
         self.relist_comments(selected);
@@ -468,26 +469,11 @@ impl App {
         };
         diff.comment_grouping = diff.comment_grouping.cycle();
         let label = diff.comment_grouping.label();
-        self.reseat_comments_cursor(previous);
+        // we fall back to the top, since `status` starts with its resolved
+        // bucket folded and the selected comment can sit inside it
+        diff.comments_cursor = 0;
+        self.relist_comments(previous);
         self.info(format!("comments: {label}"));
-    }
-
-    /// Land the comments cursor back on `previous` under the pane's current
-    /// rows, or the top when it is hidden behind a group that grouping just
-    /// folded (`status` starts with its resolved bucket closed).
-    fn reseat_comments_cursor(&mut self, previous: Option<String>) {
-        let rows = self.comment_rows();
-        let target = previous
-            .and_then(|id| {
-                rows.iter()
-                    .position(|row| matches!(row, CommentPaneRow::Item { id: at, .. } if *at == id))
-            })
-            .unwrap_or(0);
-        let Some(diff) = self.diff.as_mut() else {
-            return;
-        };
-        diff.comments_cursor = target.min(rows.len().saturating_sub(1));
-        self.seat_cursor_on_selected_comment();
     }
 
     /// Pull the sidebar selection back into range after the comment list

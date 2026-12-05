@@ -113,3 +113,39 @@ impl App {
         filter.applied(action, reversed)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transient::Transient;
+
+    fn assert_labels_follow_press<F: ToggleFilter>() {
+        let (menu, _) = Transient::build(F::MENU, &crate::config::KeysConfig::default());
+        for toggle in F::TOGGLES {
+            let (_, entry) = menu
+                .flat_entries()
+                .find(|(_, entry)| entry.action == toggle.action)
+                .expect("the menu lists every toggle");
+            let (plain, reversed) = match toggle.press {
+                Narrow::Hide => ("Hide", "Show only"),
+                _ => ("Show only", "Hide"),
+            };
+            assert!(entry.label.starts_with(plain), "{}", entry.label);
+            assert!(
+                entry
+                    .reversed_label
+                    .is_some_and(|label| label.starts_with(reversed)),
+                "{:?}",
+                entry.reversed_label
+            );
+        }
+    }
+
+    #[test]
+    fn every_toggle_label_names_the_way_its_key_points() {
+        assert_labels_follow_press::<super::super::diff::FileFilter>();
+        assert_labels_follow_press::<super::super::diff::CommentFilter>();
+        assert_labels_follow_press::<super::super::log::LogFilter>();
+        assert_labels_follow_press::<super::super::ci::RunFilter>();
+    }
+}

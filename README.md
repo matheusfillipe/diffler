@@ -274,7 +274,7 @@ You move like in vim: `j`/`k`, `gg`/`G`, `/` to search, Ctrl+d/Ctrl+u to scroll.
 | `gs` | Suggest a change to the line or the `V` selection, or Ctrl+s inside a comment |
 | `m` | Mark the file as viewed |
 | `t` | Change how the file list is grouped |
-| `f` | Filter the list you're looking at: files, comments, commits, CI runs or pull requests |
+| `f` | Filter the list you're looking at: files, comments, commits, CI runs or pull requests. Press `!` first to reverse the next key: `f!b` shows only bot comments |
 | `\|` | Switch between a unified and a side-by-side diff |
 | `]` / `[` | Jump to the next / previous hunk |
 | `za` / Tab | Fold or unfold a hunk, the earlier replies of a thread, or a pull request comment |

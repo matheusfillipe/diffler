@@ -33,6 +33,8 @@ use diffler_core::walkthrough::Located;
 
 use super::composer::{Composer, ComposerKind};
 use super::rowsel::{RowSelect, RowText};
+#[cfg(test)]
+pub(crate) use comments::CommentFilter;
 pub use comments::{CommentFacts, CommentGrouping, CommentPaneRow, group_comment_rows};
 pub(crate) use filter::{FileFilter, open_comment_count};
 pub(crate) use rowref::RowPositions;

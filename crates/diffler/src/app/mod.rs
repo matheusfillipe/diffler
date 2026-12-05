@@ -807,6 +807,7 @@ pub struct App {
     pub(crate) filtered_prs: Option<Vec<crate::ci::PullRequest>>,
     /// What the diff screen's file sidebar hides; it lasts the session.
     pub(crate) sidebar_filter: diff::FileFilter,
+    pub(crate) resolved_comments: Narrow,
     /// Starts from `review.hide_bots`; every project tab shares it.
     bots: Narrow,
     pub(crate) log_filter: log::LogFilter,
@@ -1133,6 +1134,7 @@ impl App {
             prs_cursor: 0,
             pr_filter,
             sidebar_filter: diff::FileFilter::default(),
+            resolved_comments: Narrow::Off,
             bots,
             log_filter: log::LogFilter::default(),
             run_filter: ci::RunFilter::default(),
@@ -2057,7 +2059,7 @@ impl App {
     /// The status line shows the count while anything is hidden, so we show a
     /// message only when it shows none.
     pub(crate) fn toggle_bots(&mut self) {
-        self.set_bots(self.bots.pressed(Narrow::Hide));
+        self.apply_comment_filter_action(Action::ToggleBots, false);
         let key = self.key_text(Action::ToggleBots);
         if self.bots == Narrow::Off {
             self.info(format!("{key} to hide bot comments"));

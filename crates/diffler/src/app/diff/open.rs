@@ -117,6 +117,7 @@ impl App {
         );
         view.bots = self.bot_filter();
         view.filter = self.sidebar_filter;
+        view.resolved_comments = self.resolved_comments;
         view.select_first_shown(&self.review);
         view.mark_rows_dirty();
         match draft {
