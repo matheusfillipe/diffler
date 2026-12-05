@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796373275456,
+  "lastUpdate": 1796471839427,
   "repoUrl": "https://github.com/matheusfillipe/diffler",
   "entries": {
     "Benchmark": [
@@ -24095,6 +24095,102 @@ window.BENCHMARK_DATA = {
             "name": "scope_index/20000",
             "value": 63653940,
             "range": "± 1718043",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "matheusfillipeag@gmail.com",
+            "name": "Matheus Fillipe",
+            "username": "matheusfillipe"
+          },
+          "committer": {
+            "email": "matheusfillipeag@gmail.com",
+            "name": "Matheus Fillipe",
+            "username": "matheusfillipe"
+          },
+          "distinct": true,
+          "id": "afcdc9efd3cb0b7cf56789fc68355feda3eee326",
+          "message": "fix: keep the filter header and sidebar in step with the f menu in view",
+          "timestamp": "2026-12-05T12:53:12+01:00",
+          "tree_id": "aac443ec93b68ada8675ef82f6b5d7cf826676d0",
+          "url": "https://github.com/matheusfillipe/diffler/commit/afcdc9efd3cb0b7cf56789fc68355feda3eee326"
+        },
+        "date": 1796471838572,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "syndiff_emphasis/1000",
+            "value": 5771071,
+            "range": "± 96631",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/1000",
+            "value": 16658,
+            "range": "± 94",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/1000",
+            "value": 4115572,
+            "range": "± 19925",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/1000",
+            "value": 3394212,
+            "range": "± 36688",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "syndiff_emphasis/5000",
+            "value": 32788830,
+            "range": "± 271906",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/5000",
+            "value": 83646,
+            "range": "± 247",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/5000",
+            "value": 21158595,
+            "range": "± 95090",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/5000",
+            "value": 17437008,
+            "range": "± 173271",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "syndiff_emphasis/20000",
+            "value": 137111165,
+            "range": "± 3395733",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/20000",
+            "value": 368646,
+            "range": "± 2491",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/20000",
+            "value": 87380105,
+            "range": "± 1681034",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/20000",
+            "value": 72246342,
+            "range": "± 1238311",
             "unit": "ns/iter"
           }
         ]
