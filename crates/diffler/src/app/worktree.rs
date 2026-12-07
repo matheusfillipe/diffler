@@ -39,6 +39,18 @@ impl App {
         }
     }
 
+    /// The main worktree's folder name, which `project_name` hides while we
+    /// are in a linked one.
+    pub(crate) fn linked_repo_name(&self) -> Option<String> {
+        let main = self
+            .status
+            .worktrees
+            .iter()
+            .find(|w| w.main && !w.current)?;
+        let name = main.path.file_name()?.to_string_lossy().into_owned();
+        (name != self.project_name()).then_some(name)
+    }
+
     fn worktree_on(&self, branch: &str) -> Option<Worktree> {
         self.status
             .worktrees

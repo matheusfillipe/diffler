@@ -432,9 +432,10 @@ impl Workspace {
 
     pub fn sync_strip(&mut self) {
         let names: Vec<String> = self.tabs.iter().map(|tab| tab.app.project_name()).collect();
-        let strip = (names.len() > 1).then_some(TabStrip {
+        let strip = (names.len() > 1).then(|| TabStrip {
             names,
             active: self.active,
+            active_repo: self.active().linked_repo_name(),
         });
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             tab.app.tab_strip = if index == self.active {
@@ -834,6 +835,35 @@ mod tests {
         workspace.sync_strip();
         let strip = workspace.active().tab_strip.clone().expect("a tab row");
         assert_eq!((strip.names.len(), strip.active), (2, 0));
+    }
+
+    #[tokio::test]
+    async fn a_worktree_tab_names_its_repository_while_active() {
+        let first = changed_repo();
+        let linked = first.root.with_file_name("login");
+        first
+            .repo
+            .worktree("login", &linked, None)
+            .expect("add worktree");
+        std::fs::write(linked.join("a.txt"), "two\n").expect("write");
+        let (mut workspace, _rx) = workspace(&first);
+        workspace.open(&linked).expect("the worktree");
+
+        workspace.sync_strip();
+        let screen = crate::test_support::render(workspace.active_mut());
+        let screen = screen.backend().to_string();
+        assert!(screen.contains(" 1 fixture   2 login "), "{screen}");
+        assert!(screen.contains(" fixture@main"), "{screen}");
+
+        workspace.handle(alt('l'));
+        workspace.active_mut().open_working_tree_diff(None);
+        workspace.sync_strip();
+        let screen = crate::test_support::render(workspace.active_mut());
+        insta::assert_snapshot!(screen.backend());
+
+        workspace.active_mut().head.branch = None;
+        let bar = crate::ui::status_bar(workspace.active(), 80).to_string();
+        assert!(bar.contains(" login@?"), "{bar}");
     }
 
     #[tokio::test]

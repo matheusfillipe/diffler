@@ -1663,6 +1663,7 @@ mod tests {
         app.tab_strip = Some(crate::app::tabs::TabStrip {
             names: vec!["diffler".to_owned(), "api".to_owned(), "web".to_owned()],
             active: 1,
+            active_repo: None,
         });
         let terminal = render(&mut app);
         let first_row: String = (0..terminal.backend().buffer().area.width)

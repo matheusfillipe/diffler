@@ -1131,8 +1131,11 @@ pub(super) fn status_bar(app: &App, width: u16) -> Line<'static> {
     let theme = &app.theme;
     let on_panel = |fg| Style::new().fg(fg).bg(theme.panel);
     let chip = mode_chip(app);
-    let repo = app.project_name();
-    let branch = app.head.branch.clone().unwrap_or_else(|| "?".to_owned());
+    let (repo, branch) = match &app.head.branch {
+        Some(branch) => (app.linked_repo_name(), branch.as_str()),
+        None => (None, "?"),
+    };
+    let repo = repo.unwrap_or_else(|| app.project_name());
     let mut spans = vec![
         Span::styled(chip, theme.chip),
         Span::styled(format!(" {repo}@{branch}"), on_panel(theme.fg)),
@@ -1342,6 +1345,7 @@ mod tests {
                 .map(|n| format!("backend-graceful-shutdown-{n}"))
                 .collect(),
             active: 4,
+            active_repo: None,
         };
         let widths = [100, 60, 30];
         let mut terminal = Terminal::new(TestBackend::new(100, 3)).expect("terminal");

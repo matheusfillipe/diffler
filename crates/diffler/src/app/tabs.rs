@@ -14,6 +14,8 @@ use crate::keymap::Action;
 pub struct TabStrip {
     pub names: Vec<String>,
     pub active: usize,
+    /// The repository behind the active tab, when that tab is a linked worktree.
+    pub active_repo: Option<String>,
 }
 
 /// The words after the add-project key at the tab row's right edge.
@@ -63,6 +65,18 @@ impl TabStrip {
                 .map(|(index, name)| Self::label(index, &name_of(index, name)))
                 .collect()
         };
+        if let Some(repo) = &self.active_repo {
+            let labels = build(&|index, name| {
+                if index == self.active {
+                    format!("{repo}/{name}")
+                } else {
+                    name.to_owned()
+                }
+            });
+            if fits(&labels, usize::from(width.saturating_sub(reserve))) {
+                return labels;
+            }
+        }
         let longest = self
             .names
             .iter()
@@ -355,6 +369,7 @@ mod tests {
         let strip = TabStrip {
             names: vec!["api".to_owned(), "web".to_owned()],
             active: 0,
+            active_repo: None,
         };
         assert_eq!(
             strip.hit(1, 80, 18),
@@ -378,6 +393,7 @@ mod tests {
                 .map(|n| format!("backend-graceful-shutdown-{n}"))
                 .collect(),
             active: 5,
+            active_repo: None,
         };
         let row = |width| strip.labels(width, 18).concat();
         assert_eq!(
@@ -407,10 +423,25 @@ mod tests {
     }
 
     #[test]
+    fn the_active_tab_shows_its_repository_while_every_name_fits() {
+        let mut strip = TabStrip {
+            names: vec!["backend".to_owned(), "login".to_owned()],
+            active: 1,
+            active_repo: Some("backend".to_owned()),
+        };
+        assert_eq!(strip.labels(48, 18), [" 1 backend ", " 2 backend/login "]);
+        assert_eq!(strip.labels(47, 18), [" 1 backend ", " 2 login "]);
+        strip.active = 0;
+        strip.active_repo = None;
+        assert_eq!(strip.labels(48, 18), [" 1 backend ", " 2 login "]);
+    }
+
+    #[test]
     fn a_click_lands_on_the_shortened_label_drawn_there() {
         let strip = TabStrip {
             names: (0..8).map(|n| format!("project-{n}")).collect(),
             active: 0,
+            active_repo: None,
         };
         let labels = strip.labels(80, 18);
         let start_of_last: usize = labels[..7].iter().map(|label| label.width() + 1).sum();
