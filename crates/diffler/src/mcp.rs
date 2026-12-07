@@ -20,9 +20,10 @@ use rmcp::handler::server::router::prompt::PromptRouter;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CustomNotification, PromptMessage, Role, ServerCapabilities, ServerConfig, ServerNotification,
+    CustomNotification, CustomRequest, CustomResult, ErrorCode, PromptMessage, Role,
+    ServerCapabilities, ServerConfig, ServerNotification,
 };
-use rmcp::service::{NotificationContext, RoleServer};
+use rmcp::service::{NotificationContext, RequestContext, RoleServer};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{
@@ -30,12 +31,15 @@ use rmcp::{
     tool_handler, tool_router,
 };
 use serde::Serialize;
+use time::OffsetDateTime;
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::event::AppEvent;
+
+pub mod events;
 
 /// Author label stamped on replies the agent writes through MCP.
 pub const AGENT_AUTHOR: &str = "agent";
@@ -54,6 +58,7 @@ pub struct ChannelComment {
     /// `path`, `path:line` or `path:start-end`; empty for a comment on no file.
     pub location: String,
     pub body: String,
+    pub at: OffsetDateTime,
 }
 
 /// A human's comment tagged with its project, pushed to every agent session.
@@ -63,7 +68,9 @@ pub struct ChannelPush {
     pub comment: ChannelComment,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(inline)]
 pub enum ChannelKind {
     Comment,
     Reply,
@@ -951,15 +958,14 @@ pub struct DifflerMcp {
 /// session's forwarder and take back its ack when this drops.
 struct ChannelSession {
     tx: UnboundedSender<AppEvent>,
-    /// Set once this session's agent confirms it receives channel events.
-    acked: AtomicBool,
+    live: AtomicBool,
     /// Only its drop wakes the forwarder.
     closed: watch::Sender<()>,
 }
 
 impl Drop for ChannelSession {
     fn drop(&mut self) {
-        if *self.acked.get_mut() {
+        if *self.live.get_mut() {
             let _ = self.tx.send(AppEvent::ChannelClosed);
         }
     }
@@ -990,7 +996,7 @@ impl DifflerMcp {
         Self {
             session: Arc::new(ChannelSession {
                 tx: tx.clone(),
-                acked: AtomicBool::new(false),
+                live: AtomicBool::new(false),
                 closed: watch::Sender::new(()),
             }),
             tx,
@@ -998,6 +1004,13 @@ impl DifflerMcp {
             channel,
             tool_router: Self::tool_router(),
             prompt_router: Self::prompt_router(),
+        }
+    }
+
+    /// Counts this session as live until it drops.
+    fn mark_live(&self) {
+        if !self.session.live.swap(true, Ordering::SeqCst) {
+            let _ = self.tx.send(AppEvent::ChannelAcked);
         }
     }
 
@@ -1342,9 +1355,7 @@ impl DifflerMcp {
         description = "Call once, the first time a diffler channel event arrives. It shows the human that their comments reach you as they write them."
     )]
     async fn channel_ack(&self) -> Result<Json<OkResponse>, ErrorData> {
-        if !self.session.acked.swap(true, Ordering::SeqCst) {
-            let _ = self.tx.send(AppEvent::ChannelAcked);
-        }
+        self.mark_live();
         Ok(Json(OkResponse { ok: true }))
     }
 
@@ -1455,9 +1466,14 @@ impl ServerHandler for DifflerMcp {
             CHANNEL_CAPABILITY.to_owned(),
             serde_json::Map::new(),
         )]);
+        let events = std::collections::BTreeMap::from([(
+            events::EXTENSION.to_owned(),
+            serde_json::Map::new(),
+        )]);
         ServerConfig::new(
             ServerCapabilities::builder()
                 .enable_experimental_with(channel)
+                .enable_extensions_with(events)
                 .enable_tools()
                 .enable_prompts()
                 .build(),
@@ -1508,6 +1524,33 @@ impl ServerHandler for DifflerMcp {
             }
         });
         std::future::ready(())
+    }
+
+    async fn on_custom_request(
+        &self,
+        request: CustomRequest,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CustomResult, ErrorData> {
+        // rmcp sends an older client's notifications on its shared session
+        // stream, so we serve events only to newer clients
+        let streams_per_request = context
+            .protocol_version()
+            .is_some_and(|version| !version.has_initialize());
+        match request.method.as_str() {
+            events::LIST if streams_per_request => Ok(events::list()),
+            events::STREAM if streams_per_request => {
+                let heartbeat = events::granted_heartbeat(&request)?;
+                // rmcp gives each of these requests its own handler, so the
+                // session we mark live closes with the stream
+                self.mark_live();
+                events::stream(context, self.channel.subscribe(), heartbeat).await
+            }
+            _ => Err(ErrorData::new(
+                ErrorCode::METHOD_NOT_FOUND,
+                request.method,
+                None,
+            )),
+        }
     }
 }
 

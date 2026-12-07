@@ -4,13 +4,44 @@ While the TUI is running, diffler serves an MCP server at `127.0.0.1:{port}/mcp`
 (the live port is published to `.diffler/mcp.json`). An agent connects through it
 to read your review and respond. The tools work while diffler is open.
 
-## Live comments (optional)
+## Live comments
 
-Claude Code can receive your comments the moment you write them, through its channels research preview. Start Claude with `--dangerously-load-development-channels plugin:diffler@diffler` when you use the plugin, or `server:diffler` when you added the MCP server yourself. Claude shows a warning screen for that flag on every start.
+Your agent can receive your comments the moment you write them and act on them right away. This works with agents that support MCP Events, and with Claude Code through its channels preview. While an agent is listening, your status bar shows `agent · live`.
 
-Only the comments and replies you type in the TUI reach the session this way. The agent's own comments, comments it drafts for you, and comments fetched from a forge stay out. Once the agent answers the first one, your status bar shows `agent · live`.
+Only the comments and replies you type in the TUI reach the agent this way. The agent's own comments, comments it drafts for you, and comments fetched from a forge stay out.
 
-Without the flag, nothing changes: the agent reads your comments when you run `/df`, or waits for them with `wait_for_feedback`.
+Without live comments, the agent reads your comments when you run `/df`, or waits for them with `wait_for_feedback`.
+
+### MCP Events
+
+[MCP Events](https://modelcontextprotocol.io/extensions/events/overview) is an official MCP extension that lets a server tell an agent when something happens. diffler sends a `review.comment` event for each comment you write.
+
+OpenCode supports it. For other agents, check that the Events column of [MCP's support list](https://modelcontextprotocol.io/extensions/client-matrix) shows Push or a check mark.
+
+1. Connect your agent straight to diffler, at `http://127.0.0.1:8417/mcp`. The first diffler you start listens there, so open your other repositories as tabs in it. This replaces the `npx diffler-mcp` entry if you have one. In OpenCode, it goes in `opencode.json`:
+
+   ```json
+   {
+     "mcp": {
+       "diffler": {
+         "type": "remote",
+         "url": "http://127.0.0.1:8417/mcp"
+       }
+     }
+   }
+   ```
+
+2. Open diffler, then your agent. If the agent was already open, reconnect it to diffler (`/mcps` in OpenCode).
+
+3. Ask your agent to act on your comments. In OpenCode, send this once and it remembers:
+
+   > Create an automation in this session: whenever the diffler MCP server sends a review.comment event, do what the comment asks and answer it with reply_comment.
+
+When it's ready, diffler's status bar shows `agent · live`.
+
+### Claude Code
+
+Claude Code receives your comments through its channels research preview. Start Claude with `--dangerously-load-development-channels plugin:diffler@diffler` when you use the plugin, or `server:diffler` when you added the MCP server yourself. Claude shows a warning screen for that flag on every start. `agent · live` shows once Claude answers your first comment.
 
 ## Projects
 

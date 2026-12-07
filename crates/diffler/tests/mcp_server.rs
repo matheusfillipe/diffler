@@ -13,9 +13,13 @@ use diffler::event::AppEvent;
 use diffler::mcp;
 use diffler_core::review::Review;
 use diffler_core::session::Anchor;
-use rmcp::ServiceExt as _;
-use rmcp::model::{CallToolRequestParams, CallToolResult, ClientConfig};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest,
+    ProtocolVersion, ServerResult,
+};
+use rmcp::service::ServiceError;
 use rmcp::transport::StreamableHttpClientTransport;
+use rmcp::{ClientLifecycleMode, ClientServiceExt as _, ServiceExt as _};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use tokio::sync::mpsc::{self, UnboundedSender};
@@ -450,9 +454,10 @@ struct ChannelListener(UnboundedSender<rmcp::model::CustomNotification>);
 impl rmcp::ClientHandler for ChannelListener {
     fn on_custom_notification(
         &self,
-        notification: rmcp::model::CustomNotification,
-        _: rmcp::service::NotificationContext<rmcp::RoleClient>,
+        mut notification: rmcp::model::CustomNotification,
+        context: rmcp::service::NotificationContext<rmcp::RoleClient>,
     ) -> impl Future<Output = ()> + Send + '_ {
+        notification.extensions = context.extensions;
         let _ = self.0.send(notification);
         std::future::ready(())
     }
@@ -486,21 +491,10 @@ async fn a_channel_push_reaches_a_connected_session_until_it_closes() {
     wait_for_subscribers(&harness.channel, 2).await;
     harness
         .channel
-        .send(mcp::ChannelPush {
-            project: "widgets".to_owned(),
-            comment: mcp::ChannelComment {
-                comment_id: "c1".to_owned(),
-                kind: mcp::ChannelKind::Reply,
-                location: "src/lib.rs:2".to_owned(),
-                body: "why 42?".to_owned(),
-            },
-        })
+        .send(reply_push("why 42?"))
         .expect("a subscriber");
 
-    let notification = tokio::time::timeout(std::time::Duration::from_secs(5), seen.recv())
-        .await
-        .expect("the push arrives")
-        .expect("listener alive");
+    let notification = within(seen.recv()).await;
     assert_eq!(notification.method, mcp::CHANNEL_METHOD);
     let params = notification.params.expect("params");
     assert_eq!(
@@ -518,4 +512,219 @@ async fn a_channel_push_reaches_a_connected_session_until_it_closes() {
 
     listener.cancel().await.expect("listener closes");
     wait_for_subscribers(&harness.channel, 1).await;
+}
+
+struct EventsHarness {
+    client: rmcp::service::RunningService<rmcp::RoleClient, ChannelListener>,
+    seen: mpsc::UnboundedReceiver<rmcp::model::CustomNotification>,
+    app: mpsc::UnboundedReceiver<AppEvent>,
+    channel: broadcast::Sender<mcp::ChannelPush>,
+    port: u16,
+}
+
+async fn start_events() -> EventsHarness {
+    let (tx, app) = mpsc::unbounded_channel();
+    let (_, feedback_rx) = tokio::sync::watch::channel(0);
+    let channel = broadcast::Sender::new(16);
+    let handle = mcp::spawn_mcp(tx, feedback_rx, channel.clone(), 0).expect("mcp server");
+    let (seen_tx, seen) = mpsc::unbounded_channel();
+    let client = ChannelListener(seen_tx)
+        .serve_with_lifecycle(
+            StreamableHttpClientTransport::from_uri(format!(
+                "http://127.0.0.1:{}/mcp",
+                handle.port
+            )),
+            ClientLifecycleMode::Discover {
+                preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+            },
+        )
+        .await
+        .expect("client");
+    EventsHarness {
+        client,
+        seen,
+        app,
+        channel,
+        port: handle.port,
+    }
+}
+
+async fn open_stream(
+    harness: &EventsHarness,
+    params: Value,
+) -> rmcp::service::RequestHandle<rmcp::RoleClient> {
+    harness
+        .client
+        .send_cancellable_request(
+            custom(mcp::events::STREAM, params),
+            rmcp::service::PeerRequestOptions::no_options(),
+        )
+        .await
+        .expect("stream request")
+}
+
+fn custom(method: &str, params: Value) -> ClientRequest {
+    ClientRequest::CustomRequest(CustomRequest::new(method, Some(params)))
+}
+
+fn error_code(result: Result<ServerResult, ServiceError>) -> Option<i32> {
+    match result {
+        Err(ServiceError::McpError(error)) => Some(error.code.0),
+        _ => None,
+    }
+}
+
+async fn within<T>(future: impl Future<Output = Option<T>>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(5), future)
+        .await
+        .expect("it arrives in time")
+        .expect("the sender is alive")
+}
+
+fn reply_push(body: &str) -> mcp::ChannelPush {
+    mcp::ChannelPush {
+        project: "widgets".to_owned(),
+        comment: mcp::ChannelComment {
+            comment_id: "c1".to_owned(),
+            kind: mcp::ChannelKind::Reply,
+            location: "src/lib.rs:2".to_owned(),
+            body: body.to_owned(),
+            at: time::OffsetDateTime::now_utc(),
+        },
+    }
+}
+
+#[tokio::test]
+async fn an_events_stream_delivers_comments_and_counts_as_live_while_open() {
+    let mut harness = start_events().await;
+    let extensions = harness
+        .client
+        .peer_info()
+        .expect("server info")
+        .capabilities
+        .extensions
+        .clone()
+        .expect("extensions");
+    assert!(extensions.contains_key(mcp::events::EXTENSION));
+
+    let stream = open_stream(
+        &harness,
+        json!({ "name": mcp::events::COMMENT_EVENT, "cursor": null }),
+    )
+    .await;
+    let active = within(harness.seen.recv()).await;
+    assert_eq!(active.method, "notifications/events/active");
+    assert_eq!(
+        active.params,
+        Some(json!({ "cursor": null, "truncated": false, "heartbeatMs": 30000 }))
+    );
+    let subscription = active
+        .extensions
+        .get::<rmcp::model::NotificationMetaObject>()
+        .and_then(rmcp::model::NotificationMetaObject::subscription_id);
+    assert_eq!(subscription, Some(stream.id.clone()));
+    assert!(matches!(
+        within(harness.app.recv()).await,
+        AppEvent::ChannelAcked
+    ));
+
+    let mut ids = Vec::new();
+    for body in ["why 42?", "and why here?"] {
+        harness
+            .channel
+            .send(reply_push(body))
+            .expect("a subscriber");
+        let event = within(harness.seen.recv()).await;
+        assert_eq!(event.method, "notifications/events/event");
+        let params = event.params.expect("params");
+        assert_eq!(params["name"], mcp::events::COMMENT_EVENT);
+        assert_eq!(
+            params["data"],
+            json!({
+                "comment_id": "c1",
+                "kind": "reply",
+                "project": "widgets",
+                "location": "src/lib.rs:2",
+                "body": body,
+            })
+        );
+        ids.push(params["eventId"].clone());
+    }
+    assert_ne!(ids[0], ids[1], "two replies on one comment are two events");
+
+    // the next heartbeat is 30 seconds away, so only the disconnect ends the stream
+    harness.client.cancel().await.expect("client closes");
+    assert!(matches!(
+        within(harness.app.recv()).await,
+        AppEvent::ChannelClosed
+    ));
+    assert_eq!(harness.channel.receiver_count(), 0);
+}
+
+#[tokio::test]
+async fn a_quiet_events_stream_sends_heartbeats() {
+    let mut harness = start_events().await;
+    let _stream = open_stream(
+        &harness,
+        json!({ "name": mcp::events::COMMENT_EVENT, "heartbeatMs": 1 }),
+    )
+    .await;
+    let active = within(harness.seen.recv()).await;
+    assert_eq!(active.params.expect("params")["heartbeatMs"], 1000);
+    let heartbeat = within(harness.seen.recv()).await;
+    assert_eq!(heartbeat.method, "notifications/events/heartbeat");
+}
+
+#[tokio::test]
+async fn events_refuses_what_it_does_not_offer() {
+    let mut harness = start_events().await;
+    let listed = harness
+        .client
+        .send_request(custom(mcp::events::LIST, json!({})))
+        .await
+        .expect("events/list");
+    let ServerResult::CustomResult(listed) = listed else {
+        panic!("unexpected result {listed:?}");
+    };
+    assert_eq!(listed.0["events"][0]["name"], mcp::events::COMMENT_EVENT);
+    assert_eq!(listed.0["events"][0]["delivery"], json!(["push"]));
+    let schema = &listed.0["events"][0]["payloadSchema"];
+    assert_eq!(
+        schema["properties"]["kind"]["enum"],
+        json!(["comment", "reply"])
+    );
+
+    for (params, code) in [
+        (json!({ "name": "nope" }), -32023),
+        (json!({}), -32602),
+        (
+            json!({ "name": mcp::events::COMMENT_EVENT, "arguments": { "file": "a" } }),
+            -32602,
+        ),
+    ] {
+        let refused = harness
+            .client
+            .send_request(custom(mcp::events::STREAM, params.clone()))
+            .await;
+        assert_eq!(error_code(refused), Some(code), "{params}");
+    }
+
+    let older = ClientConfig::default()
+        .serve(StreamableHttpClientTransport::from_uri(format!(
+            "http://127.0.0.1:{}/mcp",
+            harness.port
+        )))
+        .await
+        .expect("older client");
+    let refused = older
+        .send_request(custom(
+            mcp::events::STREAM,
+            json!({ "name": mcp::events::COMMENT_EVENT }),
+        ))
+        .await;
+    assert_eq!(error_code(refused), Some(-32601));
+    assert!(
+        harness.app.try_recv().is_err(),
+        "a refusal marks nothing live"
+    );
 }

@@ -385,6 +385,7 @@ impl App {
             kind,
             location: anchor.location(),
             body,
+            at: time::OffsetDateTime::now_utc(),
         });
     }
 }

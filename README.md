@@ -237,6 +237,10 @@ Then ask your agent to answer your comments (`/df` in Claude Code and opencode).
 It replies in each thread and fixes the code. Its tools are in
 [docs/mcp.md](docs/mcp.md), and `diffler --no-mcp` turns the connection off.
 
+If your agent supports MCP Events, as opencode does, it can also answer your
+comments as you write them, without you asking. See
+[how to set it up](docs/mcp.md#live-comments).
+
 ## FAQ
 
 **Do I need a coding agent to use diffler?**\

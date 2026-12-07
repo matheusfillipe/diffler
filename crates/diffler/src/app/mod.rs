@@ -502,7 +502,7 @@ pub(crate) enum ShownActivity<'a> {
 #[derive(Debug)]
 pub(crate) struct AgentActivityTracker {
     pub(crate) current: Option<AgentActivity>,
-    /// The workspace sets it while any agent session receives channel events.
+    /// The workspace sets it while any agent session receives comments as they are written.
     pub(crate) live: bool,
     reported_at: u32,
     lasts: u32,

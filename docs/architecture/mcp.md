@@ -110,3 +110,22 @@ forwards every notification diffler sends.
   the agent has acked, retries a missing diffler indefinitely. It terminates
   its diffler session (HTTP `DELETE`) whenever it drops a client, since every
   push resets that session's idle timer.
+
+## MCP Events
+
+`mcp/events.rs` serves the same comments to clients that speak the
+`io.modelcontextprotocol/events` extension, as one push-only event type,
+`review.comment`. Only clients on protocol revision 2026-07-28 or later get
+it, because rmcp sends their notifications on the response of the request
+they belong to; an older client gets `method not found`. The stdio proxy
+speaks an older revision, so these clients connect straight to diffler's
+HTTP port.
+
+- **The stream:** `events/stream` stays open and sends `active`, then one
+  `event` per comment from the broadcast above, and a `heartbeat` after each
+  quiet interval. The client suggests that interval and we keep it between
+  1 and 30 seconds.
+- **No replay:** every cursor is null, so a client receives what the human
+  writes while its stream is open.
+- **Live:** an open stream counts as a live session, so it needs no
+  `channel_ack`.

@@ -79,7 +79,7 @@ pub struct Workspace {
     /// Moves whenever any tab's own epoch does, and never goes back when a tab closes.
     feedback_tx: watch::Sender<u64>,
     channel_tx: broadcast::Sender<ChannelPush>,
-    /// Agent sessions that confirmed they receive channel events and are still open.
+    /// Open agent sessions that receive the human's comments as they are written.
     live_channels: usize,
     mcp_port: Option<u16>,
     /// Whether the terminal has focus; only the tab in front shares it.
@@ -923,6 +923,7 @@ mod tests {
             kind: mcp::ChannelKind::Comment,
             location: "a.txt:1".to_owned(),
             body: "why two?".to_owned(),
+            at: time::OffsetDateTime::UNIX_EPOCH,
         };
         workspace.tabs[1].app.pending_channel.push(comment.clone());
         workspace.handle(WsEvent::Input(AppEvent::Tick));
