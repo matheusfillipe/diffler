@@ -32,7 +32,7 @@ use rmcp::{
 };
 use serde::Serialize;
 use time::OffsetDateTime;
-use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
@@ -948,7 +948,7 @@ pub fn comment_info(comment: &Comment, model: &DiffModel, source: &ReviewSource)
 pub struct DifflerMcp {
     tx: UnboundedSender<AppEvent>,
     feedback_rx: watch::Receiver<u64>,
-    channel: broadcast::Sender<ChannelPush>,
+    channel: events::CommentFeed,
     session: Arc<ChannelSession>,
     tool_router: ToolRouter<Self>,
     prompt_router: PromptRouter<Self>,
@@ -991,7 +991,7 @@ impl DifflerMcp {
     pub fn new(
         tx: UnboundedSender<AppEvent>,
         feedback_rx: watch::Receiver<u64>,
-        channel: broadcast::Sender<ChannelPush>,
+        channel: events::CommentFeed,
     ) -> Self {
         Self {
             session: Arc::new(ChannelSession {
@@ -1539,11 +1539,11 @@ impl ServerHandler for DifflerMcp {
         match request.method.as_str() {
             events::LIST if streams_per_request => Ok(events::list()),
             events::STREAM if streams_per_request => {
-                let heartbeat = events::granted_heartbeat(&request)?;
+                let stream = events::stream_request(&request)?;
                 // rmcp gives each of these requests its own handler, so the
                 // session we mark live closes with the stream
                 self.mark_live();
-                events::stream(context, self.channel.subscribe(), heartbeat).await
+                events::stream(context, &self.channel, stream).await
             }
             _ => Err(ErrorData::new(
                 ErrorCode::METHOD_NOT_FOUND,
@@ -1576,7 +1576,7 @@ fn bind_reusable(addr: SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
 pub fn spawn_mcp(
     tx: UnboundedSender<AppEvent>,
     feedback_rx: watch::Receiver<u64>,
-    channel: broadcast::Sender<ChannelPush>,
+    channel: events::CommentFeed,
     port: u16,
 ) -> std::io::Result<McpHandle> {
     let listener = match bind_reusable(SocketAddr::from(([127, 0, 0, 1], port))) {
@@ -1736,7 +1736,7 @@ mod tests {
     ) {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let feedback_tx = watch::Sender::new(0);
-        let handler = DifflerMcp::new(tx, feedback_tx.subscribe(), broadcast::Sender::new(1));
+        let handler = DifflerMcp::new(tx, feedback_tx.subscribe(), events::CommentFeed::default());
         (handler, rx, feedback_tx)
     }
 
@@ -2228,13 +2228,7 @@ mod tests {
         let busy_port = holder.local_addr().unwrap().port();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let (_feedback_tx, feedback_rx) = tokio::sync::watch::channel(0u64);
-        let handle = spawn_mcp(
-            tx,
-            feedback_rx,
-            tokio::sync::broadcast::channel(1).0,
-            busy_port,
-        )
-        .unwrap();
+        let handle = spawn_mcp(tx, feedback_rx, events::CommentFeed::default(), busy_port).unwrap();
         assert_ne!(
             handle.port, busy_port,
             "should have bound to a different ephemeral port"

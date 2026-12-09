@@ -37,7 +37,7 @@ OpenCode supports it. For other agents, check that the Events column of [MCP's s
 
    > Create an automation in this session: whenever the diffler MCP server sends a review.comment event, do what the comment asks and answer it with reply_comment.
 
-When it's ready, diffler's status bar shows `agent · live`.
+When it's ready, diffler's status bar shows `agent · live`. If the agent loses its connection, it gets the comments you wrote in the meantime once it reconnects.
 
 ### Claude Code
 

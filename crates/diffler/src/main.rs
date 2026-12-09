@@ -395,7 +395,7 @@ fn start_mcp(
     match mcp::spawn_mcp(
         mcp_tx,
         workspace.feedback_rx(),
-        workspace.channel_tx(),
+        workspace.comment_feed(),
         port,
     ) {
         Ok(handle) => {

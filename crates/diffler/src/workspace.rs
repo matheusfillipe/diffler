@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use diffler_core::review::Review;
-use tokio::sync::{broadcast, mpsc, watch};
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::app::tabs::{TabOp, TabStrip, expand_home, nearby_repos, same_folder};
@@ -78,7 +78,7 @@ pub struct Workspace {
     overrides: CliOverrides,
     /// Moves whenever any tab's own epoch does, and never goes back when a tab closes.
     feedback_tx: watch::Sender<u64>,
-    channel_tx: broadcast::Sender<ChannelPush>,
+    comment_feed: mcp::events::CommentFeed,
     /// Open agent sessions that receive the human's comments as they are written.
     live_channels: usize,
     mcp_port: Option<u16>,
@@ -98,7 +98,7 @@ impl Workspace {
             main_tx,
             overrides,
             feedback_tx: watch::Sender::new(0),
-            channel_tx: broadcast::Sender::new(16),
+            comment_feed: mcp::events::CommentFeed::default(),
             live_channels: 0,
             mcp_port: None,
             focused: true,
@@ -150,8 +150,8 @@ impl Workspace {
         self.feedback_tx.subscribe()
     }
 
-    pub fn channel_tx(&self) -> broadcast::Sender<ChannelPush> {
-        self.channel_tx.clone()
+    pub fn comment_feed(&self) -> mcp::events::CommentFeed {
+        self.comment_feed.clone()
     }
 
     /// A tab switch can happen between the request and the main loop's next
@@ -460,7 +460,6 @@ impl Workspace {
         }
     }
 
-    /// With no agent session listening the send fails, and we drop the push.
     fn publish_channel(&mut self) {
         for tab in self
             .tabs
@@ -470,7 +469,7 @@ impl Workspace {
             let project = tab.app.project_name();
             for comment in tab.app.pending_channel.drain(..) {
                 let project = project.clone();
-                let _ = self.channel_tx.send(ChannelPush { project, comment });
+                self.comment_feed.send(ChannelPush { project, comment });
             }
         }
     }
@@ -947,7 +946,7 @@ mod tests {
         let (first, second) = (changed_repo(), changed_repo());
         let (mut workspace, _rx) = workspace(&first);
         workspace.open(&second.root).expect("second project");
-        let mut pushes = workspace.channel_tx().subscribe();
+        let mut pushes = workspace.comment_feed().subscribe();
         let comment = mcp::ChannelComment {
             comment_id: "c1".to_owned(),
             kind: mcp::ChannelKind::Comment,

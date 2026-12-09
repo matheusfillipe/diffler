@@ -96,7 +96,7 @@ forwards every notification diffler sends.
   text, with `comment_id`, `kind` and `project` in `meta`.
   `App::apply_comment` queues it in `App::pending_channel`; the workspace
   drains every tab's queue after each event, tags each push with its tab's
-  project and sends it into a broadcast that `spawn_mcp` hands to every
+  project and sends it into the comment feed that `spawn_mcp` hands to every
   session. Each session forwards it from `on_initialized` until rmcp drops
   the session's handler.
 - **The ack:** the agent calls `channel_ack` once, the first time a push
@@ -122,10 +122,12 @@ speaks an older revision, so these clients connect straight to diffler's
 HTTP port.
 
 - **The stream:** `events/stream` stays open and sends `active`, then one
-  `event` per comment from the broadcast above, and a `heartbeat` after each
+  `event` per comment from the comment feed above, and a `heartbeat` after each
   quiet interval. The client suggests that interval and we keep it between
   1 and 30 seconds.
-- **No replay:** every cursor is null, so a client receives what the human
-  writes while its stream is open.
+- **Replay:** a cursor is the time of the last comment the client got. We
+  keep the last 256 comments in memory, so a client that reconnects with its
+  cursor gets the ones it missed first. A cursor from before this diffler
+  started, or older than what we keep, gets `truncated: true`.
 - **Live:** an open stream counts as a live session, so it needs no
   `channel_ack`.
