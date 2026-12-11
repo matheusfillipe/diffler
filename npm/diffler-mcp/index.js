@@ -12,7 +12,9 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
   CallToolRequestSchema,
+  ErrorCode,
   ListToolsRequestSchema,
+  McpError,
 } from "@modelcontextprotocol/sdk/types.js";
 
 const DEFAULT_HOST = "127.0.0.1";
@@ -232,6 +234,18 @@ function deadlineError(meta) {
   return toolError(`${meta || "diffler"} did not answer within ${seconds}s. Call again to reconnect.`);
 }
 
+// The SDK raises these two itself when diffler never answered.
+const LOCAL_ERRORS = new Set([ErrorCode.ConnectionClosed, ErrorCode.RequestTimeout]);
+
+function isRefusal(err) {
+  return err instanceof McpError && !LOCAL_ERRORS.has(err.code);
+}
+
+// diffler answered and refused the call, so we pass its own reason on as is.
+function refusedError(err) {
+  return toolError(err.message.replace(/^MCP error -?\d+: /, ""));
+}
+
 function unreachableError(err) {
   const instances = liveRegistry();
   const extra = instances.length
@@ -349,7 +363,8 @@ async function main() {
   };
 
   // A missed deadline drops the upstream and fails at once, so a hung diffler
-  // costs one wait; any other failure gets one reconnect and retry.
+  // costs one wait. We pass a refusal on as is, since diffler answered it;
+  // any other failure gets one reconnect and retry.
   const withUpstream = async (fn) => {
     let client;
     const attempt = async () => {
@@ -367,7 +382,7 @@ async function main() {
     try {
       return await attempt();
     } catch (err) {
-      if (err instanceof CallDeadline) {
+      if (err instanceof CallDeadline || isRefusal(err)) {
         throw err;
       }
       dropUpstream(client);
@@ -414,7 +429,10 @@ async function main() {
       pendingBindNotice = null;
       return { ...result, content: [...(result.content ?? []), { type: "text", text: notice }] };
     } catch (err) {
-      return err instanceof CallDeadline ? deadlineError(err.message) : unreachableError(err);
+      if (err instanceof CallDeadline) {
+        return deadlineError(err.message);
+      }
+      return isRefusal(err) ? refusedError(err) : unreachableError(err);
     }
   };
 

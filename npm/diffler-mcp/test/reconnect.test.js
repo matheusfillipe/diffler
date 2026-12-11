@@ -30,7 +30,7 @@ function reply(method, params) {
 // every request `hang` lets through, and records what the proxy sends. We
 // keep each hung request's socket so a test can check the proxy closes that
 // exact connection, since the initialize handshake shares the pool.
-async function startBackend({ instructions, hang = () => false } = {}) {
+async function startBackend({ instructions, hang = () => false, refuse = () => null } = {}) {
   const streams = [];
   const calls = [];
   const hungSockets = [];
@@ -61,6 +61,12 @@ async function startBackend({ instructions, hang = () => false } = {}) {
       }
       if (msg.method === "tools/call") {
         calls.push(msg.params);
+      }
+      const refusal = refuse(msg);
+      if (refusal) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: refusal } }));
+        return;
       }
       const result = reply(msg.method, msg.params);
       const headers = { "content-type": "application/json" };
@@ -321,6 +327,25 @@ test("retries a missing diffler in the background and announces its tools once i
   } finally {
     proxy.kill();
     await backend?.close().catch(() => {});
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("a call diffler refuses reports diffler's reason once, with no reconnect", async () => {
+  const repo = tmpRepo();
+  const reason = "src/lib.rs:3 is not part of the diff";
+  const backend = await startBackend({ refuse: (msg) => (msg.method === "tools/call" ? reason : null) });
+  writeEndpoint(repo, backend.port);
+
+  const proxy = await handshake(driveProxy(repo));
+  try {
+    const refused = await callPing(proxy);
+    assert.equal(refused.result.isError, true);
+    assert.equal(refused.result.content[0].text, reason);
+    assert.equal(backend.calls.length, 1, "a refusal is an answer, so the proxy does not retry it");
+  } finally {
+    proxy.kill();
+    await backend.close();
     rmSync(repo, { recursive: true, force: true });
   }
 });
