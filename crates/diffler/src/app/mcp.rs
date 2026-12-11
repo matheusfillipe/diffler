@@ -13,15 +13,25 @@ use diffler_core::walkthrough::{
     BODY_MAX_BYTES, MAX_STOPS, Receipt, ReceiptCode, TOTAL_MAX_BYTES, Target, Walkthrough,
 };
 
-use super::App;
+use super::diff::Opened;
+use super::{App, Screen};
 use crate::mcp::{
-    AGENT_AUTHOR, CommentInfo, FileEntry, McpRequestKind, McpResponse, NoteInfo, NoteParams,
-    PrInfo, ProjectInfo, ReceiptInfo, ReviewStatusResponse, ReviewSummary, StopInfo, StopParams,
-    WalkthroughInfo, WalkthroughPublished, WalkthroughSummary, comment_info, comment_status_name,
-    file_status_name, render_unified,
+    AGENT_AUTHOR, CommentInfo, FileEntry, FocusTarget, McpRequestKind, McpResponse, NoteInfo,
+    NoteParams, PrInfo, ProjectInfo, ReceiptInfo, ReviewStatusResponse, ReviewSummary, StopInfo,
+    StopParams, WalkthroughInfo, WalkthroughPublished, WalkthroughSummary, comment_info,
+    comment_status_name, file_status_name, render_unified,
 };
 
 const FOCUS_ACTIVITY: &str = "showing you a place";
+
+/// An agent call held while the review it needs loads.
+pub(crate) struct ParkedCall {
+    /// The PR it waits on, when we can tell; a failure for another PR
+    /// leaves it waiting.
+    pr: Option<u64>,
+    kind: McpRequestKind,
+    reply: tokio::sync::oneshot::Sender<McpResponse>,
+}
 
 impl App {
     pub(crate) fn handle_mcp(&mut self, kind: McpRequestKind) -> McpResponse {
@@ -52,7 +62,15 @@ impl App {
                 body,
                 as_human,
                 outside_diff,
-            } => self.agent_add_comment(&file, (line, line_end), &body, as_human, outside_diff),
+                review,
+            } => self.agent_add_comment(
+                &file,
+                (line, line_end),
+                &body,
+                as_human,
+                outside_diff,
+                review.as_deref(),
+            ),
             McpRequestKind::DeleteComment { id, reply: None } => self.agent_delete_comment(&id),
             McpRequestKind::DeleteComment {
                 id,
@@ -98,6 +116,84 @@ impl App {
             McpRequestKind::GetPr { .. } => {
                 McpResponse::Error("get_pr answers once the forge does".to_owned())
             }
+        }
+    }
+
+    /// Answer an agent call, or hold it while the review it needs loads, so
+    /// the agent's next call finds that review ready. `false` means we
+    /// refused it.
+    pub(crate) fn answer_or_park(
+        &mut self,
+        kind: McpRequestKind,
+        reply: tokio::sync::oneshot::Sender<McpResponse>,
+    ) -> bool {
+        let may_wait = matches!(
+            kind,
+            McpRequestKind::Focus { .. } | McpRequestKind::AddComment { .. }
+        );
+        let retry = may_wait.then(|| kind.clone());
+        let response = self.handle_mcp(kind);
+        let refused = matches!(response, McpResponse::Error(_));
+        match (response, retry) {
+            (McpResponse::Loading, Some(kind)) => {
+                // the parked call carries the focus on, so we drop the copy
+                // `retry_focus` would also run
+                if matches!(kind, McpRequestKind::Focus { .. }) {
+                    self.pending_focus = None;
+                }
+                let pr = self.awaited_pr(&kind);
+                self.parked_calls.push(ParkedCall { pr, kind, reply });
+            }
+            // a dropped receiver means the agent gave up mid-call
+            (response, _) => {
+                let _ = reply.send(response);
+            }
+        }
+        !refused
+    }
+
+    pub(crate) fn settle_parked_calls(&mut self) {
+        for ParkedCall { kind, reply, .. } in std::mem::take(&mut self.parked_calls) {
+            if !reply.is_closed() {
+                self.answer_or_park(kind, reply);
+            }
+        }
+    }
+
+    /// A fetch that failed would fail again on a retry, so we answer the
+    /// calls waiting on PR `number` with its reason.
+    pub(crate) fn fail_parked_calls(&mut self, number: u64, reason: &str) {
+        let (failed, waiting) = std::mem::take(&mut self.parked_calls)
+            .into_iter()
+            .partition(|call| call.pr.is_none_or(|pr| pr == number));
+        self.parked_calls = waiting;
+        for ParkedCall { reply, .. } in failed {
+            let _ = reply.send(McpResponse::Error(reason.to_owned()));
+        }
+    }
+
+    /// The PR a waiting call needs, when its review names one.
+    fn awaited_pr(&mut self, kind: &McpRequestKind) -> Option<u64> {
+        let source = match kind {
+            McpRequestKind::AddComment {
+                review: Some(raw), ..
+            }
+            | McpRequestKind::Focus {
+                target:
+                    FocusTarget::Code {
+                        review: Some(raw), ..
+                    },
+                ..
+            } => self.parse_review(raw).ok()?,
+            McpRequestKind::Focus {
+                target: FocusTarget::Id(id),
+                ..
+            } => self.owner_of_id(id)?.0,
+            _ => return None,
+        };
+        match self.resolve_about(&source) {
+            ReviewSource::Pr { number } => Some(number),
+            _ => None,
         }
     }
 
@@ -764,6 +860,7 @@ impl App {
         body: &str,
         as_human: bool,
         outside_diff: bool,
+        review: Option<&str>,
     ) -> McpResponse {
         if let Some(end) = line_end
             && end < line
@@ -780,16 +877,29 @@ impl App {
                 body.len()
             ));
         }
-        let source = self.active_review_source();
-        let anchor = if outside_diff {
-            // the file view shows the working tree, so a comment outside the
-            // diff belongs to that review, where the human can open it
-            if source != ReviewSource::WorkingTree {
-                return McpResponse::Error(
-                    "outside_diff comments go on the working-tree review; focus it first"
-                        .to_owned(),
-                );
+        let source = match review.map(|raw| self.parse_review(raw)).transpose() {
+            Ok(Some(source)) => source,
+            Ok(None) => self.active_review_source(),
+            Err(err) => return McpResponse::Error(err),
+        };
+        // the file view shows the working tree, so a comment outside the
+        // diff belongs to that review, where the human can open it
+        if outside_diff && source != ReviewSource::WorkingTree {
+            return McpResponse::Error(
+                "outside_diff comments go on the working-tree review; pass review: \"working\""
+                    .to_owned(),
+            );
+        }
+        if let ReviewSource::Pr { number } = source
+            && !self.pr_ranges.contains_key(&number)
+        {
+            match self.open_pr_for_agent(number, file) {
+                Opened::Ready => {}
+                Opened::Waiting => return McpResponse::Loading,
+                Opened::Failed(err) => return McpResponse::Error(err),
             }
+        }
+        let anchor = if outside_diff {
             match self.review.file_anchor(file, (line, line_end)) {
                 Ok(anchor) => anchor,
                 Err(err) => return McpResponse::Error(err.to_string()),
@@ -797,10 +907,18 @@ impl App {
         } else {
             let model = self.source_model(&source);
             let anchor_line = line_end.unwrap_or(line);
+            let hint = match (review, self.screen()) {
+                (None, Screen::Pr) => self.pr_page().map_or_else(String::new, |page| {
+                    let number = page.number();
+                    format!("; the human has PR #{number}'s page open, so pass review: \"pr:{number}\" for its diff")
+                }),
+                _ => String::new(),
+            };
             let outside = |at: u32| {
                 format!(
-                    "{file}:{at} is not part of the diff; the human reads the diff, so comment \
-                     on its lines, or pass outside_diff to comment on the file anyway"
+                    "{file}:{at} is not part of the diff of {}; the human reads the diff, so \
+                     comment on its lines, or pass outside_diff to comment on the file anyway{hint}",
+                    source.label()
                 )
             };
             let Some((on_old_side, hunk, line_text)) =
@@ -1624,6 +1742,7 @@ mod tests {
             body: "this looks wrong".to_owned(),
             as_human: false,
             outside_diff: false,
+            review: None,
         });
         let McpResponse::Added { id } = response else {
             panic!("expected an added comment: {response:?}");
@@ -1661,6 +1780,7 @@ mod tests {
             body: "the whole function".to_owned(),
             as_human: false,
             outside_diff: false,
+            review: None,
         });
         let McpResponse::Added { id } = response else {
             panic!("expected an added comment: {response:?}");
@@ -1681,6 +1801,7 @@ mod tests {
             body: "x".to_owned(),
             as_human: false,
             outside_diff: false,
+            review: None,
         });
         assert!(matches!(response, McpResponse::Error(message) if message.contains("999")));
     }
@@ -1697,10 +1818,12 @@ mod tests {
             body: "this loop is slow too".to_owned(),
             as_human: false,
             outside_diff,
+            review: None,
         };
         let refused = app.handle_mcp(ask(false));
         assert!(
-            matches!(&refused, McpResponse::Error(message) if message.contains("outside_diff")),
+            matches!(&refused, McpResponse::Error(message)
+                if message.contains("outside_diff") && message.contains("the diff of working tree")),
             "{refused:?}"
         );
         let McpResponse::Added { id } = app.handle_mcp(ask(true)) else {
@@ -1731,6 +1854,7 @@ mod tests {
             body: "x".to_owned(),
             as_human: false,
             outside_diff: false,
+            review: None,
         });
         assert!(matches!(response, McpResponse::Error(message) if message.contains("data.txt:10")));
     }
@@ -1746,6 +1870,7 @@ mod tests {
             body: "x".to_owned(),
             as_human: false,
             outside_diff: false,
+            review: None,
         });
         assert!(matches!(response, McpResponse::Error(message) if message.contains("data.txt:2")));
     }
@@ -1760,6 +1885,7 @@ mod tests {
             body: String::new(),
             as_human: false,
             outside_diff: false,
+            review: None,
         });
         assert!(matches!(response, McpResponse::Error(_)));
     }
@@ -1774,6 +1900,7 @@ mod tests {
             body: "   \n\t  ".to_owned(),
             as_human: false,
             outside_diff: false,
+            review: None,
         });
         assert!(matches!(response, McpResponse::Error(_)));
     }
@@ -1788,6 +1915,7 @@ mod tests {
             body: "x".repeat(BODY_MAX_BYTES + 1),
             as_human: false,
             outside_diff: false,
+            review: None,
         });
         assert!(matches!(response, McpResponse::Error(message) if message.contains("at most")));
     }
@@ -1804,6 +1932,7 @@ mod tests {
             body: "agent's own".to_owned(),
             as_human: false,
             outside_diff: false,
+            review: None,
         }) else {
             panic!("expected an added comment");
         };
@@ -1819,6 +1948,7 @@ mod tests {
             body: "on behalf of the human".to_owned(),
             as_human: true,
             outside_diff: false,
+            review: None,
         }) else {
             panic!("expected an added comment");
         };
@@ -1838,6 +1968,7 @@ mod tests {
             body: "first guess".to_owned(),
             as_human: false,
             outside_diff: false,
+            review: None,
         }) else {
             panic!("expected an added comment");
         };
@@ -1863,6 +1994,7 @@ mod tests {
             body: "drifted onto the wrong line".to_owned(),
             as_human: false,
             outside_diff: false,
+            review: None,
         }) else {
             panic!("expected an added comment");
         };
@@ -1972,6 +2104,7 @@ mod tests {
             body: "this branch looks dead".to_owned(),
             as_human: false,
             outside_diff: false,
+            review: None,
         }) else {
             panic!("expected an added comment");
         };
@@ -2004,6 +2137,7 @@ mod tests {
             body: "checking this again".to_owned(),
             as_human: false,
             outside_diff: false,
+            review: None,
         }) else {
             panic!("expected an added comment");
         };
@@ -2486,11 +2620,7 @@ mod tests {
             app.diff.is_none(),
             "the PR isn't known yet: the walkthrough waits rather than opening empty"
         );
-        assert!(
-            matches!(app.pending_ci, Some(crate::app::CiRequest::Prs(_))),
-            "{:?}",
-            app.pending_ci
-        );
+        assert_eq!(app.pending_pr_lookups, [7]);
         assert_eq!(
             app.pending_walkthrough_open
                 .as_ref()

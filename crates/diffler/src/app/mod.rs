@@ -773,6 +773,14 @@ pub struct App {
     pub(crate) pr_ranges: std::collections::HashMap<u64, (String, String)>,
     /// A PR open waiting on its head fetch; retried when the fetch lands.
     pub(crate) pending_pr_open: Option<crate::ci::PullRequest>,
+    /// PRs we asked the forge for by number, since the open list misses
+    /// one opened after it loaded.
+    pub(crate) pr_lookups: std::collections::HashMap<u64, diff::PrFetch>,
+    /// PR numbers to ask the forge for, each sent on its own so no other
+    /// request in `pending_ci` can replace it.
+    pub pending_pr_lookups: Vec<u64>,
+    /// Agent calls waiting on a review to load, answered once it does.
+    pub(crate) parked_calls: Vec<mcp::ParkedCall>,
     /// PRs whose moved head we are fetching, to move their range once it lands.
     pub(crate) pending_pr_refresh: Vec<pr::PrRefresh>,
     /// A branch to switch to once its PR fetch lands.
@@ -1119,6 +1127,9 @@ impl App {
             pr_checked: false,
             pr_ranges: std::collections::HashMap::new(),
             pending_pr_open: None,
+            pr_lookups: std::collections::HashMap::new(),
+            pending_pr_lookups: Vec::new(),
+            parked_calls: Vec::new(),
             pending_pr_refresh: Vec::new(),
             pending_pr_switch: None,
             pending_pr_worktree: None,
@@ -1438,9 +1449,7 @@ impl App {
                 } else if let crate::mcp::McpRequestKind::GetPr { number } = request.kind {
                     self.agent_get_pr(number, request.reply);
                 } else {
-                    let response = self.handle_mcp(request.kind);
-                    // a dropped receiver means the agent gave up mid-call
-                    let _ = request.reply.send(response);
+                    self.answer_or_park(request.kind, request.reply);
                 }
                 Flow::Continue
             }
@@ -2621,9 +2630,6 @@ impl App {
 
     fn on_ci_prs_error(&mut self, message: String) -> Flow {
         self.status.prs_in_flight = false;
-        // whatever waited on the list would otherwise fire on the next one
-        self.pending_walkthrough_open = None;
-        self.pending_focus = None;
         self.error(message);
         Flow::Continue
     }
@@ -2677,11 +2683,28 @@ impl App {
             return;
         }
         // a failed refresh reports its toast below and leaves other PRs' waits alone
-        if label.starts_with(Self::PR_FETCH_PREFIX) && !refreshed {
-            if let Some(pr) = self.pending_pr_open.take()
-                && self.continue_pr_fetch(&pr, ok)
-            {
-                return;
+        if let Some(fetched) = label.strip_prefix(Self::PR_FETCH_PREFIX)
+            && !refreshed
+        {
+            let fetched = fetched.parse::<u64>().ok();
+            match self.pending_pr_open.take() {
+                Some(pr) if fetched == Some(pr.number) => {
+                    if self.continue_pr_fetch(&pr, ok) {
+                        return;
+                    }
+                }
+                // another PR's open took the slot meanwhile, so we carry on
+                // the agent calls that wait on this one
+                other => {
+                    self.pending_pr_open = other;
+                    match fetched {
+                        Some(_) if ok => self.retry_focus(),
+                        Some(number) => {
+                            self.fail_parked_calls(number, &format!("cannot fetch PR #{number}"));
+                        }
+                        None => {}
+                    }
+                }
             }
             if let Some(branch) = self.pending_pr_switch.take().filter(|_| ok) {
                 if !self.review.vcs.native_git_checkout() {
@@ -2738,6 +2761,7 @@ impl App {
         if !ok {
             self.pending_walkthrough_open = None;
             self.pending_focus = None;
+            self.fail_parked_calls(pr.number, &format!("cannot fetch PR #{}", pr.number));
             return false;
         }
         if let Some((base, head)) = self.resolve_pr_range(pr) {
@@ -2749,6 +2773,7 @@ impl App {
         } else {
             self.pending_walkthrough_open = None;
             self.pending_focus = None;
+            self.fail_parked_calls(pr.number, "PR head still missing after fetch");
             self.error("PR head still missing after fetch");
         }
         true

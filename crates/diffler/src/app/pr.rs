@@ -1302,6 +1302,7 @@ mod tests {
                 body: "agent found this".to_owned(),
                 as_human: false,
                 outside_diff: false,
+                review: None,
             })
         else {
             panic!("expected an added comment");
@@ -1322,6 +1323,7 @@ mod tests {
                 body: "claimed by the human".to_owned(),
                 as_human: true,
                 outside_diff: false,
+                review: None,
             })
         else {
             panic!("expected an added comment");
@@ -1350,6 +1352,7 @@ mod tests {
             body: "agent found this".to_owned(),
             as_human: false,
             outside_diff: false,
+            review: None,
         });
         let pending = app.pr_pending(3).expect("plan");
         assert!(

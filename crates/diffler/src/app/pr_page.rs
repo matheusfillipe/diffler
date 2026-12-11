@@ -345,6 +345,7 @@ impl App {
             }
             page.invalidate();
         }
+        self.settle_pr_lookup(number, result);
         match result {
             Ok(conversation) if self.on_pr_head_seen(&conversation.pr) => {
                 if let Some(refresh) = self.refresh_for(number) {

@@ -43,7 +43,7 @@ enum Destination {
     },
 }
 
-enum Opened {
+pub(crate) enum Opened {
     Ready,
     Waiting,
     Failed(String),
@@ -94,9 +94,8 @@ impl App {
                         self.focused(Some(&source), view, file, span)
                     }
                     Opened::Waiting => {
-                        let response = self.focused(Some(&source), FocusView::Waiting, file, span);
                         self.pending_focus = Some(PendingFocus { source, spot, note });
-                        response
+                        McpResponse::Loading
                     }
                     Opened::Failed(err) => McpResponse::Error(err),
                 }
@@ -145,9 +144,14 @@ impl App {
         self.focused(Some(&ReviewSource::pr(number)), FocusView::Pr, None, None)
     }
 
-    /// Finish a focus whose review was fetching. A human who started typing
-    /// meanwhile keeps their place.
+    /// Finish a focus whose review was fetching, then the agent calls that
+    /// waited for it. A human who started typing meanwhile keeps their place.
     pub(crate) fn retry_focus(&mut self) {
+        self.retry_pending_focus();
+        self.settle_parked_calls();
+    }
+
+    fn retry_pending_focus(&mut self) {
         let Some(PendingFocus { source, spot, note }) = self.pending_focus.take() else {
             return;
         };
@@ -288,7 +292,7 @@ impl App {
         })
     }
 
-    fn parse_review(&self, raw: &str) -> Result<ReviewSource, String> {
+    pub(crate) fn parse_review(&self, raw: &str) -> Result<ReviewSource, String> {
         let raw = raw.trim();
         if let Some(source) = self
             .review
@@ -327,6 +331,22 @@ impl App {
         }
     }
 
+    /// Open PR `number`'s diff on screen for an agent call that needs it.
+    pub(crate) fn open_pr_for_agent(&mut self, number: u64, file: &str) -> Opened {
+        if self.busy_typing() {
+            return Opened::Failed(TYPING_REFUSAL.to_owned());
+        }
+        let source = ReviewSource::pr(number);
+        if self.would_drop_drafts(Some(&source)) {
+            return Opened::Failed(PARKED_DRAFT.to_owned());
+        }
+        let spot = Spot::Code {
+            file: file.to_owned(),
+            span: None,
+        };
+        self.open_for_focus(&source, &spot)
+    }
+
     /// Open `source` the way its key would, unless it is already the review
     /// on screen.
     fn open_for_focus(&mut self, source: &ReviewSource, spot: &Spot) -> Opened {
@@ -339,6 +359,13 @@ impl App {
                 self.pop_screen();
             }
             return Opened::Ready;
+        }
+        // several calls can name a PR while it loads, and each open would
+        // stack another page and fetch it again
+        if let ReviewSource::Pr { number } = source
+            && self.pr_loading(*number)
+        {
+            return Opened::Waiting;
         }
         self.unwind_screens();
         // we read the open's own error from the status line, so we clear
@@ -363,7 +390,7 @@ impl App {
                 // the focus retries the whole open itself, so we keep one
                 // pending slot for it
                 if self.pending_walkthrough_open.take().is_some() {
-                    return if self.pending_pr_open.is_some() || self.status.prs_in_flight {
+                    return if self.pending_pr_open.is_some() || self.pr_lookup_running() {
                         Opened::Waiting
                     } else {
                         self.open_failure(source)
@@ -371,10 +398,7 @@ impl App {
                 }
             }
         }
-        let fetching = matches!(
-            (source, &self.pending_pr_open),
-            (ReviewSource::Pr { number }, Some(pr)) if pr.number == *number
-        );
+        let fetching = matches!(source, ReviewSource::Pr { number } if self.pr_loading(*number));
         if self
             .diff
             .as_ref()
@@ -411,9 +435,6 @@ impl App {
                 self.open_pr_review_for(pr);
                 None
             }
-            PrLookup::NotOpen => Some(Opened::Failed(format!(
-                "PR #{number} is not among this repo's open pull requests"
-            ))),
             PrLookup::NoForge => Some(Opened::Failed(
                 "no forge detected for this repo, so diffler cannot open a PR".to_owned(),
             )),
@@ -732,47 +753,42 @@ mod tests {
         assert_eq!(diff.layout, FileLayout::Walkthrough);
     }
 
-    #[test]
-    fn a_pr_the_list_has_not_named_yet_waits_for_it_then_lands() {
-        let fixture = Fixture::new();
-        fixture.write("base.rs", "pub fn base() {}\n");
-        fixture.commit_all("base");
-        fixture.branch("feature");
-        fixture.checkout("feature");
-        fixture.write("pr_only.rs", "pub fn only_in_pr() -> u32 {\n    7\n}\n");
-        fixture.commit_all("add pr_only.rs");
-        fixture.checkout("main");
-        std::fs::remove_file(fixture.root.join("pr_only.rs")).expect("remove");
-        let mut app = App::new(fixture.review(), LoadedConfig::default());
-        app.ci_remotes = vec![crate::app::CiRemote {
-            name: "origin".into(),
-            detected: crate::ci::Detected {
-                kind: crate::ci::ProviderKind::GitHub,
-                host: None,
-            },
+    fn feature_pr(app: &App) -> crate::ci::PullRequest {
+        crate::ci::PullRequest {
+            number: 7,
+            title: "add pr_only.rs".into(),
             url: None,
-        }];
+            base_ref: "main".into(),
+            head_ref: "feature".into(),
+            head_oid: app.review.vcs.resolve("feature").expect("head"),
+            author: "reviewer".into(),
+        }
+    }
 
-        let focused = focus(&mut app, code("pr_only.rs", Some((2, 2)), Some("pr:7")));
-        assert_eq!(focused.view, FocusView::Waiting);
-        assert!(matches!(
-            app.pending_ci,
-            Some(crate::app::CiRequest::Prs(_))
-        ));
+    fn forge_answers(app: &mut App, pr: crate::ci::PullRequest) {
+        let mut conversation = crate::app::pr_page::tests::conversation(pr.number);
+        conversation.pr = pr;
+        app.handle(crate::event::AppEvent::PrConversation {
+            number: 7,
+            result: Ok(Box::new(conversation)),
+        });
+    }
 
-        let head_oid = app.review.vcs.resolve("feature").expect("head");
-        app.on_prs_event(vec![
-            crate::ci::PullRequest {
-                number: 7,
-                title: "add pr_only.rs".into(),
-                url: None,
-                base_ref: "main".into(),
-                head_ref: "feature".into(),
-                head_oid,
-                author: "reviewer".into(),
-            }
-            .into(),
-        ]);
+    #[test]
+    fn a_pr_the_session_does_not_know_is_fetched_by_number_then_lands() {
+        let fixture = pr_fixture();
+        let mut app = App::new(fixture.review(), LoadedConfig::default());
+        with_forge(&mut app);
+
+        let waiting = app.handle_mcp(McpRequestKind::Focus {
+            target: code("pr_only.rs", Some((2, 2)), Some("pr:7")),
+            note: None,
+        });
+        assert!(matches!(waiting, McpResponse::Loading), "{waiting:?}");
+        assert_eq!(app.pending_pr_lookups, [7]);
+
+        let pr = feature_pr(&app);
+        forge_answers(&mut app, pr);
 
         assert_eq!(
             app.diff.as_ref().map(|diff| &diff.source),
@@ -783,44 +799,133 @@ mod tests {
     }
 
     #[test]
-    fn a_pr_outside_the_pr_list_filter_still_lands() {
+    fn a_pr_opened_after_the_open_list_loaded_still_lands() {
         let fixture = pr_fixture();
         let mut app = App::new(fixture.review(), LoadedConfig::default());
         with_forge(&mut app);
-        app.pr_filter = crate::ci::PrFilter {
-            search: Some("is:closed".into()),
-            ..crate::ci::PrFilter::default()
+        app.on_prs_event(Vec::new());
+        let (reply, mut answer) = tokio::sync::oneshot::channel();
+        let target = code("pr_only.rs", Some((2, 2)), Some("pr:7"));
+        app.answer_or_park(McpRequestKind::Focus { target, note: None }, reply);
+        assert!(answer.try_recv().is_err(), "nothing until the PR loads");
+
+        let pr = feature_pr(&app);
+        forge_answers(&mut app, pr);
+        let Ok(McpResponse::Focused(focused)) = answer.try_recv() else {
+            panic!("the waiting call gets the focus it asked for");
         };
-        app.filtered_prs = Some(Vec::new());
-
-        let focused = focus(&mut app, code("pr_only.rs", Some((2, 2)), Some("pr:7")));
-        assert_eq!(focused.view, FocusView::Waiting);
-        let Some(crate::app::CiRequest::Prs(filter)) = &app.pending_ci else {
-            panic!("the open PR list is requested");
-        };
-        assert!(filter.is_all());
-
-        let head_oid = app.review.vcs.resolve("feature").expect("head");
-        app.handle(crate::event::AppEvent::CiPrs(
-            crate::ci::PrFilter::default(),
-            vec![
-                crate::ci::PullRequest {
-                    number: 7,
-                    title: "add pr_only.rs".into(),
-                    url: None,
-                    base_ref: "main".into(),
-                    head_ref: "feature".into(),
-                    head_oid,
-                    author: "reviewer".into(),
-                }
-                .into(),
-            ],
-        ));
-
+        assert_eq!(focused.view, FocusView::Diff);
         assert_eq!(
             app.diff.as_ref().map(|diff| &diff.source),
             Some(&ReviewSource::pr(7))
         );
+    }
+
+    #[test]
+    fn a_call_naming_a_pr_whose_head_is_fetching_opens_nothing_more() {
+        let fixture = pr_fixture();
+        let mut app = App::new(fixture.review(), LoadedConfig::default());
+        with_forge(&mut app);
+        let pr = feature_pr(&app);
+        app.prs = vec![pr.clone()];
+        app.pending_pr_open = Some(pr);
+
+        let waiting = app.handle_mcp(McpRequestKind::Focus {
+            target: code("pr_only.rs", Some((2, 2)), Some("pr:7")),
+            note: None,
+        });
+        assert!(matches!(waiting, McpResponse::Loading), "{waiting:?}");
+        assert!(app.pr_pages.is_empty());
+    }
+
+    #[test]
+    fn a_head_fetch_for_one_pr_leaves_another_prs_open_waiting() {
+        let fixture = pr_fixture();
+        let mut app = App::new(fixture.review(), LoadedConfig::default());
+        with_forge(&mut app);
+        let mut other = feature_pr(&app);
+        other.number = 9;
+        app.pending_pr_open = Some(other);
+
+        app.git_finished("fetch PR #7", true, "");
+
+        assert_eq!(app.pending_pr_open.map(|pr| pr.number), Some(9));
+    }
+
+    #[test]
+    fn a_failed_fetch_of_another_pr_leaves_a_waiting_call_alone() {
+        let fixture = pr_fixture();
+        let mut app = App::new(fixture.review(), LoadedConfig::default());
+        with_forge(&mut app);
+        let (reply, mut answer) = tokio::sync::oneshot::channel();
+        let target = code("pr_only.rs", Some((2, 2)), Some("pr:7"));
+        app.answer_or_park(McpRequestKind::Focus { target, note: None }, reply);
+
+        app.fail_parked_calls(9, "cannot fetch PR #9");
+        assert!(answer.try_recv().is_err(), "PR #7's call still waits");
+        app.fail_parked_calls(7, "cannot fetch PR #7");
+        assert!(matches!(answer.try_recv(), Ok(McpResponse::Error(_))));
+    }
+
+    #[test]
+    fn an_agent_call_waits_for_the_pr_it_names_and_gets_its_answer() {
+        let fixture = pr_fixture();
+        let mut app = App::new(fixture.review(), LoadedConfig::default());
+        with_forge(&mut app);
+        let ask = |reply| {
+            let kind = McpRequestKind::AddComment {
+                file: "pr_only.rs".to_owned(),
+                line: 2,
+                line_end: None,
+                body: "why 7?".to_owned(),
+                as_human: true,
+                outside_diff: false,
+                review: Some("pr:7".to_owned()),
+            };
+            (kind, reply)
+        };
+        let (first_reply, mut first) = tokio::sync::oneshot::channel();
+        let (second_reply, mut second) = tokio::sync::oneshot::channel();
+        let (kind, reply) = ask(first_reply);
+        assert!(app.answer_or_park(kind, reply));
+        let (kind, reply) = ask(second_reply);
+        assert!(app.answer_or_park(kind, reply));
+        assert!(first.try_recv().is_err(), "nothing until the PR loads");
+
+        let pr = feature_pr(&app);
+        forge_answers(&mut app, pr);
+
+        for answer in [&mut first, &mut second] {
+            assert!(matches!(answer.try_recv(), Ok(McpResponse::Added { .. })));
+        }
+        let session = app.review.session_for(&ReviewSource::pr(7));
+        assert_eq!(session.comments.len(), 2);
+        assert_eq!(app.pr_pages.len(), 1, "the second call opens nothing more");
+    }
+
+    #[test]
+    fn an_agent_call_waiting_on_a_pr_the_forge_cannot_give_gets_the_reason() {
+        let fixture = pr_fixture();
+        let mut app = App::new(fixture.review(), LoadedConfig::default());
+        with_forge(&mut app);
+        let (reply, mut answer) = tokio::sync::oneshot::channel();
+        let target = FocusTarget::Code {
+            file: "pr_only.rs".to_owned(),
+            line: Some(2),
+            line_end: None,
+            review: Some("pr:7".to_owned()),
+        };
+        app.answer_or_park(McpRequestKind::Focus { target, note: None }, reply);
+
+        app.handle(crate::event::AppEvent::PrConversation {
+            number: 7,
+            result: Err("no such pull request".to_owned()),
+        });
+        let Ok(McpResponse::Error(reason)) = answer.try_recv() else {
+            panic!("the waiting call hears why");
+        };
+        assert!(reason.contains("no such pull request"), "{reason}");
+        assert!(app.parked_calls.is_empty());
     }
 
     fn pr_fixture() -> Fixture {
@@ -869,14 +974,18 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_pr_list_forgets_the_focus_waiting_on_it() {
+    fn a_failed_pr_lookup_forgets_the_focus_waiting_on_it() {
         let fixture = pr_fixture();
         let mut app = App::new(fixture.review(), LoadedConfig::default());
         with_forge(&mut app);
-        focus(&mut app, code("pr_only.rs", None, Some("pr:7")));
+        app.focus_at_launch(code("pr_only.rs", None, Some("pr:7")))
+            .expect("the focus waits");
         assert!(app.pending_focus.is_some());
 
-        app.on_ci_prs_error("gh: not logged in".to_owned());
+        app.handle(crate::event::AppEvent::PrConversation {
+            number: 7,
+            result: Err("gh: not logged in".to_owned()),
+        });
 
         assert!(
             app.pending_focus.is_none(),
@@ -884,28 +993,54 @@ mod tests {
         );
     }
 
+    fn walkthrough_about_pr_7(fixture: &Fixture) -> String {
+        let mut app = App::new(fixture.review(), LoadedConfig::default());
+        let base = app.review.vcs.resolve("main").expect("base");
+        let head = app.review.vcs.resolve("feature").expect("head");
+        app.open_pr_diff(7, &base, &head);
+        publish(&mut app, "pr_only.rs#only_in_pr")
+    }
+
     #[test]
-    fn a_walkthrough_about_a_pr_no_longer_open_is_refused() {
+    fn a_walkthrough_about_a_pr_the_session_does_not_know_waits_for_it_then_opens() {
         let fixture = pr_fixture();
-        let id = {
-            let mut app = App::new(fixture.review(), LoadedConfig::default());
-            let base = app.review.vcs.resolve("main").expect("base");
-            let head = app.review.vcs.resolve("feature").expect("head");
-            app.open_pr_diff(7, &base, &head);
-            publish(&mut app, "pr_only.rs#only_in_pr")
-        };
+        let id = walkthrough_about_pr_7(&fixture);
         let mut app = App::new(fixture.review(), LoadedConfig::default());
         with_forge(&mut app);
-        app.on_prs_event(Vec::new());
+        let (reply, mut answer) = tokio::sync::oneshot::channel();
+        let target = FocusTarget::Id(id.clone());
+        app.answer_or_park(McpRequestKind::Focus { target, note: None }, reply);
+        assert!(answer.try_recv().is_err(), "nothing until the PR loads");
 
-        let response = app.handle_mcp(McpRequestKind::Focus {
-            target: FocusTarget::Id(id),
-            note: None,
+        let pr = feature_pr(&app);
+        forge_answers(&mut app, pr);
+
+        assert!(matches!(answer.try_recv(), Ok(McpResponse::Focused(_))));
+        assert_eq!(
+            app.diff.as_ref().map(|diff| &diff.source),
+            Some(&ReviewSource::walkthrough(id))
+        );
+    }
+
+    #[test]
+    fn a_walkthrough_about_a_pr_the_forge_cannot_give_is_refused() {
+        let fixture = pr_fixture();
+        let id = walkthrough_about_pr_7(&fixture);
+        let mut app = App::new(fixture.review(), LoadedConfig::default());
+        with_forge(&mut app);
+        let (reply, mut answer) = tokio::sync::oneshot::channel();
+        let target = FocusTarget::Id(id);
+        app.answer_or_park(McpRequestKind::Focus { target, note: None }, reply);
+
+        app.handle(crate::event::AppEvent::PrConversation {
+            number: 7,
+            result: Err("no such pull request".to_owned()),
         });
 
-        assert!(matches!(response, McpResponse::Error(_)), "{response:?}");
+        assert!(matches!(answer.try_recv(), Ok(McpResponse::Error(_))));
         assert!(app.pending_focus.is_none());
         assert!(app.pending_walkthrough_open.is_none());
+        assert!(app.parked_calls.is_empty());
     }
 
     #[test]

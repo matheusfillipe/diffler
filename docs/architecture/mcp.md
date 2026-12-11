@@ -6,7 +6,7 @@ Tools: `review_status`, `get_diff`,
 `report_activity`, `wait_for_feedback`, `channel_ack`, `publish_walkthrough`,
 `get_walkthrough`, `get_pr`, `open_project`, `close_project`, `focus`. `add_comment`
 writes a new comment on a line or an inclusive line range of the review the
-human is currently looking at, anchored exactly the way a human's own
+human is currently looking at, or of the one its `review` names, anchored exactly the way a human's own
 comment is; authored as the agent by default, or as the human when
 `as_human` is set, so it goes out untouched with their next submitted
 review. A line outside the diff is refused unless `outside_diff` is set,
@@ -38,11 +38,14 @@ file view there. The workspace routes an id to the tab owning it and brings
 that tab to the front. It refuses while a composer or a dialog is open, in
 the tab in front or the target one, since a jump would hide the draft, and
 while the open view holds a parked draft it would have to replace, since
-popping that view drops the draft. A PR the list has not loaded or whose
-head is not fetched answers `waiting` and parks the focus in
-`App::pending_focus`, the one slot it waits in (it takes back the
-`pending_walkthrough_open` a walkthrough about a PR sets); the PR list and
-the head fetch retry it, and a failed list drops it.
+popping that view drops the draft. A PR the session does not know yet is
+fetched by number (`App::pr_lookups`), so one opened after the open list
+loaded is found all the same. While that fetch or the head fetch runs, the
+focus waits in `App::pending_focus`, the one slot it waits in (it takes back
+the `pending_walkthrough_open` a walkthrough about a PR sets), and the agent's
+call waits in `App::parked_calls` with any `add_comment` whose `review` names
+that PR; both carry on once the PR loads, and a failed fetch answers the
+parked calls with its reason.
 `report_activity` names the agent's own focus (and the file it's about, if
 any) for the status bar's live indicator; every other tool call already
 counts as activity on its own, mapped to a plain phrase (`app/mcp.rs`'s

@@ -18,7 +18,8 @@ mod sidebar;
 mod slide;
 mod stage;
 
-pub(crate) use focus::{PendingFocus, TYPING_REFUSAL};
+pub(crate) use focus::{Opened, PendingFocus, TYPING_REFUSAL};
+pub(crate) use open::PrFetch;
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};

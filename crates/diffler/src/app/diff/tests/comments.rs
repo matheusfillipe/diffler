@@ -549,6 +549,7 @@ fn claiming_a_comment_toggles_authorship_and_back() {
             body: "looks off".to_owned(),
             as_human: false,
             outside_diff: false,
+            review: None,
         })
     else {
         panic!("expected an added comment");
@@ -621,6 +622,7 @@ fn claiming_all_comments_asks_first_claims_every_agent_comment_and_leaves_a_huma
             body: "agent found this".to_owned(),
             as_human: false,
             outside_diff: false,
+            review: None,
         })
     else {
         panic!("expected an added comment");

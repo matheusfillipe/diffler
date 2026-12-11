@@ -706,6 +706,7 @@ mod tests {
             body: "a draft in the human's name".to_owned(),
             as_human: true,
             outside_diff: false,
+            review: None,
         });
         assert_eq!(
             app.review.session.comments.len(),

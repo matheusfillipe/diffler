@@ -489,10 +489,15 @@ impl Workspace {
                 Ok(index) => self.agent_close_project(index),
                 Err(err) => McpResponse::Error(err),
             },
-            McpRequestKind::Focus { .. } => match self.target_tab(&kind, project.as_deref()) {
-                Ok(index) => self.agent_focus_in(index, kind),
-                Err(err) => McpResponse::Error(err),
-            },
+            McpRequestKind::Focus { .. } => {
+                match self.target_tab(&kind, project.as_deref()) {
+                    Ok(index) => self.agent_focus_in(index, kind, reply),
+                    Err(err) => {
+                        let _ = reply.send(McpResponse::Error(err));
+                    }
+                }
+                return Flow::Continue;
+            }
             McpRequestKind::ReviewStatus => self.status_across_tabs(),
             McpRequestKind::GetComments { .. }
             | McpRequestKind::Feedback
@@ -629,18 +634,23 @@ impl Workspace {
 
     /// Moves the human to the tab the focus lands in. A draft in the tab in
     /// front keeps the human there, since switching would hide it.
-    fn agent_focus_in(&mut self, index: usize, kind: McpRequestKind) -> McpResponse {
+    fn agent_focus_in(
+        &mut self,
+        index: usize,
+        kind: McpRequestKind,
+        reply: tokio::sync::oneshot::Sender<McpResponse>,
+    ) {
         if index != self.active && self.active().busy_typing() {
-            return McpResponse::Error(crate::app::TYPING_REFUSAL.to_owned());
+            let _ = reply.send(McpResponse::Error(crate::app::TYPING_REFUSAL.to_owned()));
+            return;
         }
         let Some(tab) = self.tabs.get_mut(index) else {
-            return McpResponse::Error("no such project tab".to_owned());
+            let _ = reply.send(McpResponse::Error("no such project tab".to_owned()));
+            return;
         };
-        let response = tab.app.handle_mcp(kind);
-        if !matches!(response, McpResponse::Error(_)) {
+        if tab.app.answer_or_park(kind, reply) {
             self.activate(index);
         }
-        response
     }
 
     /// Opens behind the human's own tab.
@@ -772,6 +782,7 @@ mod tests {
             body: body.to_owned(),
             as_human: true,
             outside_diff: false,
+            review: None,
         };
         match call(workspace, Some(project), kind) {
             McpResponse::Added { id } => id,

@@ -376,6 +376,9 @@ fn dispatch_tab(tab: &mut workspace::Tab) {
         });
     }
     dispatch_workers(&mut tab.app, &tab.tx);
+    for number in std::mem::take(&mut tab.app.pending_pr_lookups) {
+        dispatch_ci(&tab.app, CiRequest::PrConversation(number), &tab.tx);
+    }
     if let Some(request) = tab.app.pending_ci.take() {
         dispatch_ci(&tab.app, request, &tab.tx);
     }

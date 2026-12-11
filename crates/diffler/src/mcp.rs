@@ -161,6 +161,7 @@ pub enum McpRequestKind {
         body: String,
         as_human: bool,
         outside_diff: bool,
+        review: Option<String>,
     },
     /// Refused for a human's comment and for a walkthrough stop or note,
     /// which `publish_walkthrough` owns.
@@ -250,6 +251,9 @@ pub enum McpResponse {
     ProjectOpened(ProjectInfo),
     Focused(FocusResponse),
     Pr(Box<PrInfo>),
+    /// The review the call needs is still loading, so the TUI holds the
+    /// call and answers it once the review is ready.
+    Loading,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
@@ -327,9 +331,6 @@ pub enum FocusView {
     File,
     /// The pull request's own page: its description and conversation.
     Pr,
-    /// diffler is fetching what the review needs; the human's view moves
-    /// once it arrives.
-    Waiting,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
@@ -638,6 +639,12 @@ pub struct AddCommentParams {
     /// it only for a point about code outside the change.
     #[serde(default)]
     pub outside_diff: bool,
+    /// The review to comment on: `working`, `commit:<rev>`,
+    /// `range:<oldest>..<newest>`, `pr:<number>`, `against:<rev>`, or a
+    /// `source` from `list_reviews`. Omit it for the review the human has
+    /// open. A pull request that has not loaded yet opens on the human's
+    /// screen, and the call returns once it has.
+    pub review: Option<String>,
     /// The project to act on: its folder name from `review_status`, or its
     /// path. Omit it for the project the human is looking at.
     pub project: Option<String>,
@@ -1050,7 +1057,7 @@ impl DifflerMcp {
                 None,
             )),
             Err(_) => Err(ErrorData::internal_error(
-                "diffler is busy (editor open or loop stalled), retry",
+                "diffler did not answer in time: it may still be loading a pull request, or an editor holds it; call again",
                 None,
             )),
         }
@@ -1157,7 +1164,7 @@ impl DifflerMcp {
     }
 
     #[tool(
-        description = "Write a review comment on a line or an inclusive line range in the review the human has open: the working tree, or the commit, range or PR on screen. To comment on another review, `focus` it first. The comment is anchored like the human's own, so it shows as outdated once its line changes. It is the agent's comment, for the human to answer in its thread; `as_human` makes it the human's own, sent with their next submitted review. The body may hold a ```suggestion block with the text to replace the anchored lines. Returns its `id`."
+        description = "Write a review comment on a line or an inclusive line range in the review the human has open: the working tree, or the commit, range or PR on screen. `review` names another review, such as `pr:<number>`. The comment is anchored like the human's own, so it shows as outdated once its line changes. It is the agent's comment, for the human to answer in its thread; `as_human` makes it the human's own, sent with their next submitted review. The body may hold a ```suggestion block with the text to replace the anchored lines. Returns its `id`."
     )]
     async fn add_comment(
         &self,
@@ -1170,6 +1177,7 @@ impl DifflerMcp {
             body: params.body,
             as_human: params.as_human,
             outside_diff: params.outside_diff,
+            review: params.review,
         };
         match self.request_in(params.project, kind).await? {
             McpResponse::Added { id } => Ok(Json(AddCommentResponse { id })),
@@ -1298,7 +1306,7 @@ impl DifflerMcp {
     }
 
     #[tool(
-        description = "Take the human's diffler to a place: a comment or walkthrough by `id`, or a `file` and line range in any review or anywhere in the project. It switches to the project's tab and opens that review with the cursor on the place; a file or line no diff shows opens in the file viewer there. `review: \"pr:<number>\"` with no `file` opens that pull request's page: its description and conversation. Use it when the human asks where something is, and after `publish_walkthrough` to open the walkthrough. To point at code with a remark, call `add_comment`, then focus the `id` it returns. Refused while the human is typing a comment or answering a dialog; a pull request that still has to load answers `waiting` and opens once it does."
+        description = "Take the human's diffler to a place: a comment or walkthrough by `id`, or a `file` and line range in any review or anywhere in the project. It switches to the project's tab and opens that review with the cursor on the place; a file or line no diff shows opens in the file viewer there. `review: \"pr:<number>\"` with no `file` opens that pull request's page: its description and conversation. Use it when the human asks where something is, and after `publish_walkthrough` to open the walkthrough. To point at code with a remark, call `add_comment`, then focus the `id` it returns. Refused while the human is typing a comment or answering a dialog. A pull request that still has to load opens before the call returns."
     )]
     async fn focus(
         &self,
@@ -1967,10 +1975,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(
-            err.message.contains("busy"),
-            "error should mention busy: {err:?}"
-        );
+        assert!(err.message.contains("did not answer in time"), "{err:?}");
     }
 
     // a paused clock jumps to the next timer, so elapsed time is the effective timeout

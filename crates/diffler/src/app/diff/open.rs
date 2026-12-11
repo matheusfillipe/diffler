@@ -9,10 +9,14 @@ use crate::app::{App, Screen};
 
 pub(crate) enum PrLookup {
     Known(crate::ci::PullRequest),
-    /// The forge's open list came back without it.
-    NotOpen,
     NoForge,
     Loading,
+}
+
+/// A PR we asked the forge for by number.
+pub(crate) enum PrFetch {
+    InFlight,
+    Found(crate::ci::PullRequest),
 }
 
 impl App {
@@ -275,20 +279,74 @@ impl App {
             .or_else(|| self.prs.iter().find(|pr| pr.number == number).cloned())
     }
 
-    /// The PR `number` names among the ones this session knows, asking the
-    /// forge for the open list when it has not answered yet.
+    /// The PR `number` names, asking the forge for it by number when this
+    /// session does not know it yet. A PR opened after the open list loaded
+    /// is found all the same.
     pub(crate) fn find_pr(&mut self, number: u64) -> PrLookup {
         if let Some(pr) = self.known_pr(number) {
             return PrLookup::Known(pr);
         }
-        if self.status.prs_loaded {
-            return PrLookup::NotOpen;
-        }
         if self.ci_remotes.is_empty() {
             return PrLookup::NoForge;
         }
-        self.request_pr_list();
-        PrLookup::Loading
+        match self.pr_lookups.get(&number) {
+            Some(PrFetch::Found(pr)) => PrLookup::Known(pr.clone()),
+            Some(PrFetch::InFlight) => PrLookup::Loading,
+            None => {
+                self.pr_lookups.insert(number, PrFetch::InFlight);
+                self.pending_pr_lookups.push(number);
+                PrLookup::Loading
+            }
+        }
+    }
+
+    /// Whether we are still fetching what PR `number`'s diff needs.
+    pub(crate) fn pr_loading(&self, number: u64) -> bool {
+        self.pending_pr_open
+            .as_ref()
+            .is_some_and(|pr| pr.number == number)
+            || matches!(self.pr_lookups.get(&number), Some(PrFetch::InFlight))
+    }
+
+    pub(crate) fn pr_lookup_running(&self) -> bool {
+        self.pr_lookups
+            .values()
+            .any(|fetch| matches!(fetch, PrFetch::InFlight))
+    }
+
+    /// Record the answer to a lookup of PR `number` and carry on whatever
+    /// waited for it.
+    pub(crate) fn settle_pr_lookup(
+        &mut self,
+        number: u64,
+        result: &Result<Box<crate::ci::PrConversation>, String>,
+    ) {
+        let asked = matches!(self.pr_lookups.get(&number), Some(PrFetch::InFlight));
+        match result {
+            Ok(conversation) => {
+                self.pr_lookups
+                    .insert(number, PrFetch::Found(conversation.pr.clone()));
+            }
+            // we tell whoever waited and forget the lookup, so the next ask
+            // fetches again
+            Err(err) if asked => {
+                self.pr_lookups.remove(&number);
+                let reason = format!("cannot read PR #{number}: {err}");
+                self.pending_walkthrough_open = None;
+                self.pending_focus = None;
+                self.fail_parked_calls(number, &reason);
+                self.error(reason);
+                return;
+            }
+            Err(_) => return,
+        }
+        if !asked {
+            return;
+        }
+        if let Some((id, slide)) = self.pending_walkthrough_open.take() {
+            self.open_walkthrough(&id, slide);
+        }
+        self.retry_focus();
     }
 
     pub(crate) fn request_pr_list(&mut self) {
@@ -304,13 +362,6 @@ impl App {
     pub(crate) fn resolve_walkthrough_pr(&mut self, number: u64) -> bool {
         let pr = match self.find_pr(number) {
             PrLookup::Known(pr) => pr,
-            PrLookup::NotOpen => {
-                self.error(format!(
-                    "PR #{number} isn't among the repo's open pull requests; \
-                     this walkthrough's diff can't be resolved"
-                ));
-                return false;
-            }
             PrLookup::NoForge => {
                 self.error(format!(
                     "no CI provider detected for this repo; \
