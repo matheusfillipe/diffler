@@ -1190,6 +1190,29 @@ fn write_script(path: &Path, body: &str) {
 
 #[cfg(unix)]
 #[test]
+fn staging_a_hunk_keeps_a_script_executable() {
+    let fx = Fixture::new();
+    let script = fx.root().join("run.sh");
+    write_script(&script, "echo one\n");
+    fx.commit_all("base");
+    write_script(&script, "echo two\n");
+
+    let v = vcs(&fx);
+    let id = v.status().expect("status").unstaged.files[0].hunks[0]
+        .id
+        .clone();
+    v.stage_hunk(Path::new("run.sh"), &id).expect("stage hunk");
+
+    let index = git2::Repository::open(fx.root())
+        .expect("open")
+        .index()
+        .expect("index");
+    let entry = index.get_path(Path::new("run.sh"), 0).expect("entry");
+    assert_eq!(entry.mode, 0o100_755);
+}
+
+#[cfg(unix)]
+#[test]
 fn commit_and_amend_sign_when_the_repo_config_asks() {
     let fx = Fixture::new();
     fx.write("a.txt", "one\n");
