@@ -1,18 +1,18 @@
 {
-  "version": "0.25.0",
+  "version": "0.26.0",
   "description": "Terminal code review for AI coding agents",
   "homepage": "https://github.com/matheusfillipe/diffler",
   "license": "MIT OR Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/matheusfillipe/diffler/releases/download/v0.25.0/diffler-v0.25.0-x86_64-pc-windows-msvc.zip",
-      "hash": "26be937375ec9ff15e4b8d253316f93cd9aa7429e3b1e34dc3f6a40bd3b44be9",
-      "extract_dir": "diffler-v0.25.0-x86_64-pc-windows-msvc"
+      "url": "https://github.com/matheusfillipe/diffler/releases/download/v0.26.0/diffler-v0.26.0-x86_64-pc-windows-msvc.zip",
+      "hash": "a224e6c92da1a150d1eaa12636544ff9cd39eb9f2c0dcb9e6b7dbd09dc190845",
+      "extract_dir": "diffler-v0.26.0-x86_64-pc-windows-msvc"
     },
     "arm64": {
-      "url": "https://github.com/matheusfillipe/diffler/releases/download/v0.25.0/diffler-v0.25.0-aarch64-pc-windows-msvc.zip",
-      "hash": "ea7ad7052d252bb1600f823b6961b5137c6a612c9ab285b1fa26adc2d71c4599",
-      "extract_dir": "diffler-v0.25.0-aarch64-pc-windows-msvc"
+      "url": "https://github.com/matheusfillipe/diffler/releases/download/v0.26.0/diffler-v0.26.0-aarch64-pc-windows-msvc.zip",
+      "hash": "5edfa28095a1840c5e1609a5f117d4f96d33b43316f2fd87fe82c45622a12d2c",
+      "extract_dir": "diffler-v0.26.0-aarch64-pc-windows-msvc"
     }
   },
   "bin": "diffler.exe"

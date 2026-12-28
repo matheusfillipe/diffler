@@ -1,28 +1,28 @@
 class Diffler < Formula
   desc "Terminal code review for AI coding agents"
   homepage "https://github.com/matheusfillipe/diffler"
-  version "0.25.0"
+  version "0.26.0"
   license "MIT OR Apache-2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/matheusfillipe/diffler/releases/download/v0.25.0/diffler-v0.25.0-aarch64-apple-darwin.tar.gz"
-      sha256 "a672dc13a3ae8822464dee44188c2f9ca652f3d673e45b10c5ef3d05a0033ee5"
+      url "https://github.com/matheusfillipe/diffler/releases/download/v0.26.0/diffler-v0.26.0-aarch64-apple-darwin.tar.gz"
+      sha256 "44918eaa0fe2f391e310270747ad4bc6da82a67059d5a7c97e2fc071af6431a5"
     end
     on_intel do
-      url "https://github.com/matheusfillipe/diffler/releases/download/v0.25.0/diffler-v0.25.0-x86_64-apple-darwin.tar.gz"
-      sha256 "0ffb038089c795f7ef46fa64a16f6d8cc98b976449be1ec9171e49eebbcdb241"
+      url "https://github.com/matheusfillipe/diffler/releases/download/v0.26.0/diffler-v0.26.0-x86_64-apple-darwin.tar.gz"
+      sha256 "857ee90a0a2fb399e7a025cea5740a6c0563aa995648bc2dd861e8d26712aff5"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/matheusfillipe/diffler/releases/download/v0.25.0/diffler-v0.25.0-aarch64-unknown-linux-musl.tar.gz"
-      sha256 "b6775333de048cf98d892c3c17835c1e133c9b12f0bbbb43a2681af0de529424"
+      url "https://github.com/matheusfillipe/diffler/releases/download/v0.26.0/diffler-v0.26.0-aarch64-unknown-linux-musl.tar.gz"
+      sha256 "8da60f0712e812d54ac913d1f710ed78e67b5113dc273d128a04d2eda5fb1404"
     end
     on_intel do
-      url "https://github.com/matheusfillipe/diffler/releases/download/v0.25.0/diffler-v0.25.0-x86_64-unknown-linux-musl.tar.gz"
-      sha256 "47d697cb216ef7eb09f6f599aaafd80ba12931e41ed448c3a7e090b486dbeedb"
+      url "https://github.com/matheusfillipe/diffler/releases/download/v0.26.0/diffler-v0.26.0-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "8df3d0703ccfe47a40224ab450607b9f5c7d0d6a6f18f2215b86066c1338b163"
     end
   end
 
