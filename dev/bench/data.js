@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798478191118,
+  "lastUpdate": 1798479924604,
   "repoUrl": "https://github.com/matheusfillipe/diffler",
   "entries": {
     "Benchmark": [
@@ -24959,6 +24959,102 @@ window.BENCHMARK_DATA = {
             "name": "scope_index/20000",
             "value": 71363094,
             "range": "± 857001",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "matheusfillipeag@gmail.com",
+            "name": "Matheus Fillipe",
+            "username": "matheusfillipe"
+          },
+          "committer": {
+            "email": "matheusfillipeag@gmail.com",
+            "name": "Matheus Fillipe",
+            "username": "matheusfillipe"
+          },
+          "distinct": true,
+          "id": "3a861c1cd5f0a722fc5355104f1b2253653edab9",
+          "message": "fix: update libgit2 for its security fixes and keep scripts executable when you stage a hunk",
+          "timestamp": "2026-12-28T18:40:59+01:00",
+          "tree_id": "6f9db6bf43fff8e42cc2a1f5e3678b2674d9f00c",
+          "url": "https://github.com/matheusfillipe/diffler/commit/3a861c1cd5f0a722fc5355104f1b2253653edab9"
+        },
+        "date": 1798479923332,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "syndiff_emphasis/1000",
+            "value": 6387208,
+            "range": "± 91064",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/1000",
+            "value": 11969,
+            "range": "± 137",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/1000",
+            "value": 4506921,
+            "range": "± 32214",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/1000",
+            "value": 3602489,
+            "range": "± 34200",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "syndiff_emphasis/5000",
+            "value": 35812518,
+            "range": "± 218681",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/5000",
+            "value": 62220,
+            "range": "± 806",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/5000",
+            "value": 22649096,
+            "range": "± 182120",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/5000",
+            "value": 18453906,
+            "range": "± 341425",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "syndiff_emphasis/20000",
+            "value": 151542990,
+            "range": "± 3938687",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pairing_fallback/20000",
+            "value": 252714,
+            "range": "± 2003",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "highlight_whole_file/20000",
+            "value": 93491377,
+            "range": "± 918396",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "scope_index/20000",
+            "value": 74038770,
+            "range": "± 750975",
             "unit": "ns/iter"
           }
         ]
